@@ -241,6 +241,14 @@ $i = [
         'en' => 'Templates',
         'ru' => 'Шаблоны',
     ],
+    'node placeholders'  => [
+        'en' => 'Node placeholders',
+        'ru' => 'Плейсхолдеры нод',
+    ],
+    'node placeholders hint'  => [
+        'en' => 'replace <node> by node tag (lowercase), e.g. ru, de1',
+        'ru' => 'замените <node> на тег ноды (в нижнем регистре), например ru, de1',
+    ],
     'routes'  => [
         'en' => 'Routes',
         'ru' => 'Маршруты',

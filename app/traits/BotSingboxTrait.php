@@ -1378,7 +1378,8 @@ public function templates($type)
         $pac    = $this->getPacConf();
         $domain = $this->getDomain();
         $hash   = $this->getHashBot();
-        $text[] = "Menu -> " . $this->i18n('vless') . " -> " . $this->i18n($type) . " templates";
+        $labels = ['sing' => 'Sing-box', 'clash' => 'Mihomo', 'xray' => 'Xray'];
+        $text[] = "Menu -> " . $this->i18n('vless') . " -> " . ($labels[$type] ?? $this->i18n($type)) . " templates";
         $text[] = <<<TEXT
             <code>~outbound~</code>
             <code>~subnet~</code>
@@ -1397,6 +1398,16 @@ public function templates($type)
             <code>~domain~</code>
             <code>~naive_domain~</code>
             <code>~anytls_domain~</code>
+            TEXT;
+        $nodeTitle = $this->i18n('node placeholders');
+        $nodeHint  = htmlspecialchars($this->i18n('node placeholders hint'), ENT_NOQUOTES, 'UTF-8');
+        $text[] = <<<TEXT
+            <b>{$nodeTitle}</b>
+            {$nodeHint}
+            <code>~&lt;node&gt;_domain~</code>
+            <code>~&lt;node&gt;_wspath~</code>
+            <code>~&lt;node&gt;_naive_domain~</code>
+            <code>~&lt;node&gt;_anytls_domain~</code>
             TEXT;
         // ?? [] — именованных шаблонов может не быть вообще (их добавляют руками)
         $templates = $pac["{$type}templates"] ?? [];
@@ -2419,10 +2430,11 @@ public function subscription($return = false)
                 }
                 break;
         }
+        $c = $this->filterNodePlaceholderOutbounds($type, $c, $servers);
         if ($multiServer) {
             $c = $this->applyMultiServerOutbounds($type, $c, $rawTemplate, $outbound, $uid, $username, $password);
         }
-        $c = json_decode($this->replaceTags(json_encode($c), [
+        $c = json_decode($this->replaceTags(json_encode($c), array_merge([
             '"~domains~"'    => json_encode(array_keys(array_filter(($pac['includelist'] ?? null) ?: []))),
             '"~block~"'      => json_encode(array_keys(array_filter(($pac['blocklist'] ?? null) ?: []))),
             '"~warp~"'       => json_encode(array_keys(array_filter(($pac['warplist'] ?? null) ?: []))),
@@ -2446,7 +2458,8 @@ public function subscription($return = false)
             '~server_name~'  => $xr['inbounds'][0]['streamSettings']['realitySettings']['serverNames'][0] ?? '',
             '~ip~'           => $this->ip,
             '~outbound~'     => $outbound,
-        ]), true);
+        ], $this->nodePlaceholderTags($servers))), true);
+        $c = $this->pruneDanglingOutboundRefs($type, $c);
 
         switch ($_GET['t']) {
             case 'si':
@@ -3387,6 +3400,217 @@ public function buildXrayMultiOutbounds($c, $rawOutbounds, $servers, $uid)
 public function replaceTags($subject, $tags)
     {
         return str_replace(array_keys($tags), array_values($tags), $subject);
+    }
+
+// Плейсхолдеры нод в шаблонах: <node> — geoTag в нижнем регистре
+// (DE1 -> de1). Значения строятся только по тем нодам, что попадают в
+// подписку (getSubscriptionServers()), поэтому у недоступной ноды
+// плейсхолдер не разрешается, а outbound с ним удаляется.
+public function nodePlaceholderPrefix($geoTag)
+    {
+        return strtolower(preg_replace('~[^a-z0-9]+~i', '', (string) $geoTag));
+    }
+
+public function nodePlaceholderTags(array $servers)
+    {
+        $tags = [];
+        foreach ($servers as $s) {
+            $p = $this->nodePlaceholderPrefix($s['geoTag'] ?? '');
+            if ($p === '') {
+                continue;
+            }
+            $domain = (string) ($s['domain'] ?? '');
+            $tags["~{$p}_domain~"]        = $domain;
+            $tags["~{$p}_wspath~"]        = '/ws' . ($s['hash'] ?? '');
+            $tags["~{$p}_naive_domain~"]  = ($s['naiveSubdomain'] ?? '') . '.' . $domain;
+            $tags["~{$p}_anytls_domain~"] = ($s['anytlsSubdomain'] ?? '') . '.' . $domain;
+        }
+        return $tags;
+    }
+
+// Протокол outbound'а в терминах outboundsOff ноды (vless/hysteria2/naive/
+// anytls). null — тип не относится к нашим протоколам (direct/selector/...).
+public function nodeOutboundProtocol($type, array $o)
+    {
+        if ($type === 'xray') {
+            $map = ['vless' => 'vless', 'hysteria' => 'hysteria2'];
+            return $map[$o['protocol'] ?? ''] ?? null;
+        }
+        $proto = $o['type'] ?? '';
+        return isset($this->outboundProtocols()[$proto]) ? $proto : null;
+    }
+
+// Ссылка на upstream-outbound у разных форматов: sing-box detour,
+// mihomo dialer-proxy, xray dialerProxy/proxySettings.tag.
+public function nodeOutboundDetourRef($type, array $o)
+    {
+        if ($type === 'clash') {
+            return $o['dialer-proxy'] ?? null;
+        }
+        if ($type === 'xray') {
+            $ss    = $o['streamSettings'] ?? [];
+            if (!is_array($ss)) {
+                return null;
+            }
+            $sock  = is_array($ss['sockopt'] ?? null) ? $ss['sockopt'] : [];
+            $proxy = is_array($ss['proxySettings'] ?? null) ? $ss['proxySettings'] : [];
+            return $sock['dialerProxy'] ?? $proxy['tag'] ?? null;
+        }
+        return $o['detour'] ?? null;
+    }
+
+// Удаляет из шаблона outbound'ы/proxy, которые ссылаются на ноду, которой
+// нет в подписке (off/не синхронизирована/без домена/сертификата/geoTag),
+// или на протокол, выключенный у этой ноды (outboundsOff). Ссылки detour на
+// удалённые теги удаляются каскадом: иначе sing-box/mihomo отвергнут конфиг.
+public function filterNodePlaceholderOutbounds($type, $c, array $servers)
+    {
+        $byPrefix  = [];
+        $validTags = $this->nodePlaceholderTags($servers);
+        foreach ($servers as $s) {
+            $p = $this->nodePlaceholderPrefix($s['geoTag'] ?? '');
+            if ($p !== '' && !isset($byPrefix[$p])) {
+                $byPrefix[$p] = $s;
+            }
+        }
+        [$listKey, $nameKey] = $type === 'clash' ? ['proxies', 'name'] : ['outbounds', 'tag'];
+        if (empty($c[$listKey]) || !is_array($c[$listKey])) {
+            return $c;
+        }
+        $removed = [];
+        foreach ($c[$listKey] as $k => $o) {
+            if (!is_array($o)) {
+                continue;
+            }
+            $json = json_encode($o, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            if (!preg_match_all('#~([a-z0-9]+)_(?:domain|wspath|naive_domain|anytls_domain)~#i', (string) $json, $m)) {
+                continue;
+            }
+            $drop = false;
+            // Написание плейсхолдера должно совпадать с ключом подстановки
+            // (нижний регистр): иначе str_replace его не заменит и в конфиг
+            // уйдёт литерал.
+            foreach ($m[0] as $ph) {
+                if (!array_key_exists($ph, $validTags)) {
+                    $drop = true;
+                    break;
+                }
+            }
+            if (!$drop) {
+                foreach (array_unique(array_map('strtolower', $m[1])) as $prefix) {
+                    if (!isset($byPrefix[$prefix])) {
+                        $drop = true;
+                        break;
+                    }
+                    $proto = $this->nodeOutboundProtocol($type, (array) $o);
+                    if ($proto !== null && !empty($byPrefix[$prefix]['outboundsOff'][$proto])) {
+                        $drop = true;
+                        break;
+                    }
+                }
+            }
+            if ($drop) {
+                $removed[] = (string) ($o[$nameKey] ?? '');
+                unset($c[$listKey][$k]);
+            }
+        }
+        $c[$listKey] = array_values($c[$listKey]);
+        // Каскад: outbound, который сам ссылается detour'ом на удалённый тег,
+        // тоже невалиден — убираем и его.
+        $changed = !empty($removed);
+        while ($changed) {
+            $changed = false;
+            foreach ($c[$listKey] as $k => $o) {
+                if (!is_array($o)) {
+                    continue;
+                }
+                $ref = $this->nodeOutboundDetourRef($type, (array) $o);
+                if ($ref !== null && $ref !== '' && in_array($ref, $removed, true)) {
+                    $removed[] = (string) ($o[$nameKey] ?? '');
+                    unset($c[$listKey][$k]);
+                    $changed = true;
+                }
+            }
+            $c[$listKey] = array_values($c[$listKey]);
+        }
+        if ($type === 'sing' && !empty($c['dns']['servers']) && is_array($c['dns']['servers'])) {
+            foreach ($c['dns']['servers'] as $k => $srv) {
+                if (is_array($srv) && isset($srv['detour']) && in_array($srv['detour'], $removed, true)) {
+                    unset($c['dns']['servers'][$k]['detour']);
+                }
+            }
+        }
+        return $c;
+    }
+
+// Финальная чистка ссылок на уже не существующие outbound'ы: detour может
+// указывать на клон ноды, который не сгенерировался (протокол выключен,
+// нода не попала в подписку). Группы и route для sing/clash чистит
+// validateClientConfig() ниже; для xray отдельной ветки нет — правила и
+// балансировщики чистим здесь.
+public function pruneDanglingOutboundRefs($type, $c)
+    {
+        [$listKey, $nameKey] = $type === 'clash' ? ['proxies', 'name'] : ['outbounds', 'tag'];
+        if (empty($c[$listKey]) || !is_array($c[$listKey])) {
+            return $c;
+        }
+        $tags  = array_column(array_filter($c[$listKey], 'is_array'), $nameKey);
+        // В mihomo dialer-proxy может ссылаться и на группу, а не только на
+        // прокси: группа остаётся валидной, даже если её участник удалён.
+        $known = $tags;
+        if ($type === 'clash') {
+            $known = array_merge($known, array_column(array_filter($c['proxy-groups'] ?? [], 'is_array'), 'name'));
+        }
+        $changed = true;
+        while ($changed) {
+            $changed = false;
+            foreach ($c[$listKey] as $k => $o) {
+                if (!is_array($o)) {
+                    continue;
+                }
+                $ref = $this->nodeOutboundDetourRef($type, (array) $o);
+                if ($ref !== null && $ref !== '' && !in_array($ref, $known, true)) {
+                    $name = (string) ($o[$nameKey] ?? '');
+                    unset($c[$listKey][$k]);
+                    $tags  = array_values(array_diff($tags, [$name]));
+                    $known = array_values(array_diff($known, [$name]));
+                    $changed = true;
+                }
+            }
+            $c[$listKey] = array_values($c[$listKey]);
+        }
+        if ($type === 'sing' && !empty($c['dns']['servers']) && is_array($c['dns']['servers'])) {
+            foreach ($c['dns']['servers'] as $k => $srv) {
+                if (is_array($srv) && isset($srv['detour']) && !in_array($srv['detour'], $tags, true)) {
+                    unset($c['dns']['servers'][$k]['detour']);
+                }
+            }
+        }
+        if ($type === 'xray') {
+            $balancers = [];
+            foreach ($c['routing']['balancers'] ?? [] as $k => $b) {
+                $selector = array_values(array_intersect($b['selector'] ?? [], $tags));
+                if (empty($selector)) {
+                    unset($c['routing']['balancers'][$k]);
+                    continue;
+                }
+                $c['routing']['balancers'][$k]['selector'] = $selector;
+                $balancers[] = (string) ($b['tag'] ?? '');
+            }
+            if (isset($c['routing']['balancers'])) {
+                $c['routing']['balancers'] = array_values($c['routing']['balancers']);
+            }
+            foreach ($c['routing']['rules'] ?? [] as $k => $r) {
+                if ((isset($r['outboundTag']) && !in_array($r['outboundTag'], $tags, true))
+                    || (isset($r['balancerTag']) && !in_array($r['balancerTag'], $balancers, true))) {
+                    unset($c['routing']['rules'][$k]);
+                }
+            }
+            if (isset($c['routing']['rules'])) {
+                $c['routing']['rules'] = array_values($c['routing']['rules']);
+            }
+        }
+        return $c;
     }
 
 // Короткие имена внешних списков правил в подписке: [ключ => [политика, url,
