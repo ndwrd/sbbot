@@ -1,3 +1,11 @@
+05.12.2026 v1.6.1
+* nginx: limit_req_log_level notice для зоны decoy — блокировки сканеров
+  декоя больше не пишутся в nginx_error как [error]
+* фикс после перехода на php-fpm: SERVER_NAME теперь берётся из Host ($host),
+  как это делал Unit. Штатный $server_name в доменном блоке равен
+  "*.domain" (он первый в server_name), из-за чего бот строил rule-set URL
+  вида https://*.domain/... и клиент получал NXDOMAIN
+
 05.12.2026 v1.6
 * Крупное обновление платформы: Alpine 3.22 -> 3.25, PHP 8.4 -> 8.5.13,
   nginx 1.28 -> 1.30.8, certbot 4.0 -> 5.10, OpenSSH 10.0 -> 10.6,
