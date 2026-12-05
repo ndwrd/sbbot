@@ -5,6 +5,10 @@ x-logging:
           max-size: "200k"
           max-file: "10"
 
+x-sbbot-labels:
+      &sbbot-labels
+      com.sbbot.version: "${VER:-dev}"
+
 networks:
     default:
         enable_ipv6: true
@@ -41,6 +45,7 @@ services:
             - 443:443/tcp
         hostname: upstream
         container_name: up
+        labels: *sbbot-labels
         depends_on:
             ng:
                 condition: service_healthy
@@ -80,6 +85,7 @@ services:
             - 80:80
         hostname: nginx
         container_name: ng
+        labels: *sbbot-labels
         env_file:
             - path: ./.env
               required: true # default
@@ -137,6 +143,7 @@ services:
               required: false
         hostname: php
         container_name: php
+        labels: *sbbot-labels
         # restart: unless-stopped
         stop_grace_period: 1s
         command: ["/bin/sh", "/start_php.sh"]
@@ -182,6 +189,7 @@ services:
               required: false
         hostname: service
         container_name: service
+        labels: *sbbot-labels
         # restart: unless-stopped
         stop_grace_period: 1s
         command: ["/bin/sh", "/start_service.sh"]
@@ -203,7 +211,7 @@ services:
         # выходят раз в несколько дней, поднимаем осознанно, проверив конфиг.
         # Middle-proxy включён в конфиге: без него у аккаунтов без Premium не
         # грузятся фото, видео и истории.
-        image: ghcr.io/telemt/telemt:3.5.7
+        image: ghcr.io/telemt/telemt:3.5.17
         # Конфиг целиком пишет бот (BotMtprotoTrait::tgWriteConfig()) — каталогом,
         # а не файлом: атомарную замену одиночного bind-mount docker внутри не
         # показывает. Там же Telemt держит своё состояние (кэш TLS-эмуляции,
@@ -232,6 +240,7 @@ services:
             net.ipv4.ip_unprivileged_port_start: 0
         hostname: telegram
         container_name: tg
+        labels: *sbbot-labels
         # Конфиг появляется в init.php до того, как php станет healthy, — без
         # него Telemt не стартует.
         depends_on:
@@ -262,6 +271,7 @@ services:
             - 443:443/udp
         hostname: singbox
         container_name: sbx
+        labels: *sbbot-labels
         depends_on:
             php:
                 condition: service_healthy
@@ -299,6 +309,7 @@ services:
             - warp:/etc/warp
         hostname: warp
         container_name: wp
+        labels: *sbbot-labels
         command: ["/bin/sh", "/start_wp.sh"]
         depends_on:
             php:
@@ -329,6 +340,7 @@ services:
             - ./scripts/start_dnstt.sh:/start_dnstt.sh
         hostname: dnstt
         container_name: dnstt
+        labels: *sbbot-labels
         depends_on:
             php:
                 condition: service_healthy
