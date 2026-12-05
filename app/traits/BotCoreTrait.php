@@ -1273,13 +1273,14 @@ public function ssh($cmd, $service = 'service', $wait = true, $log = '/dev/null'
         $target = $host ?: $service;
         if ($host && $service) {
             // `docker exec` требует настоящее имя контейнера, а не имя
-            // сервиса из compose — а оно на ноде "app-${VER}"/"core-${VER}"/…
-            // (container_name: в docker-compose.yml), не "php"/"sbx"/"tg".
-            // `docker exec php ...` тихо падал ("No such container") — ошибка
-            // уходит в stderr, который здесь не читается, так что nodeConsole()
-            // просто получал '' и это выглядело как "нода недоступна", а не
-            // как явная ошибка. `docker compose exec` резолвит по имени
-            // сервиса правильно, как и было задумано.
+            // сервиса из compose. Раньше container_name был "app-${VER}"/"core-${VER}"/…
+            // (container_name: в docker-compose.yml), и `docker exec php ...`
+            // тихо падал ("No such container") — ошибка уходит в stderr,
+            // который здесь не читается, так что nodeConsole() просто получал
+            // '' и это выглядело как "нода недоступна", а не как явная ошибка.
+            // Сейчас container_name совпадает с сервисом, но `docker compose exec`
+            // всё равно правильнее: он резолвит по compose-файлу, а не по
+            // фиксированному имени.
             $cmd = 'cd ~/sbbot && docker compose exec -T ' . escapeshellarg($service) . ' sh -c ' . escapeshellarg($cmd);
         }
         // Нода по интернету — системным клиентом OpenSSH (sshRemote()), свои

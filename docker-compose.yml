@@ -40,7 +40,7 @@ services:
         ports:
             - 443:443/tcp
         hostname: upstream
-        container_name: gateway-${VER}
+        container_name: up
         depends_on:
             ng:
                 condition: service_healthy
@@ -79,7 +79,7 @@ services:
         ports:
             - 80:80
         hostname: nginx
-        container_name: web-${VER}
+        container_name: ng
         env_file:
             - path: ./.env
               required: true # default
@@ -136,7 +136,7 @@ services:
             - path: ./override.env
               required: false
         hostname: php
-        container_name: app-${VER}
+        container_name: php
         # restart: unless-stopped
         stop_grace_period: 1s
         command: ["/bin/sh", "/start_php.sh"]
@@ -181,7 +181,7 @@ services:
             - path: ./override.env
               required: false
         hostname: service
-        container_name: worker-${VER}
+        container_name: service
         # restart: unless-stopped
         stop_grace_period: 1s
         command: ["/bin/sh", "/start_service.sh"]
@@ -231,7 +231,7 @@ services:
         sysctls:
             net.ipv4.ip_unprivileged_port_start: 0
         hostname: telegram
-        container_name: relay-${VER}
+        container_name: tg
         # Конфиг появляется в init.php до того, как php станет healthy, — без
         # него Telemt не стартует.
         depends_on:
@@ -261,7 +261,7 @@ services:
         ports:
             - 443:443/udp
         hostname: singbox
-        container_name: core-${VER}
+        container_name: sbx
         depends_on:
             php:
                 condition: service_healthy
@@ -298,7 +298,7 @@ services:
             - ./scripts/start_wp.sh:/start_wp.sh
             - warp:/etc/warp
         hostname: warp
-        container_name: net-${VER}
+        container_name: wp
         command: ["/bin/sh", "/start_wp.sh"]
         depends_on:
             php:
@@ -328,7 +328,7 @@ services:
             - ./config/dnstt:/dnstt
             - ./scripts/start_dnstt.sh:/start_dnstt.sh
         hostname: dnstt
-        container_name: tunnel-${VER}
+        container_name: dnstt
         depends_on:
             php:
                 condition: service_healthy
