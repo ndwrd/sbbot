@@ -22,8 +22,11 @@ if [[ ! -s "/app/webapp/.htpasswd" ]]; then
         > /app/webapp/.htpasswd
 fi
 if [[ -f "/ssh/key.pub" && -s "/ssh/key.pub" ]]; then
-    unitd --control 0.0.0.0:8080 --log /logs/unit_error
-    curl -X PUT --data-binary @/config/unit.json http://127.0.0.1:8080/config
+    # php-fpm в фоне (как раньше unitd), конфиг — /etc/php85/php-fpm.conf
+    # из config/php-fpm.conf. -R обязателен: пул работает от root (см. конфиг).
+    # Если конфиг битый, php-fpm выйдет с ошибкой, и контейнер не поднимется
+    # полуживым — лучше упасть здесь.
+    php-fpm85 -D -R || exit 1
     php init.php
 else
     exit 1;

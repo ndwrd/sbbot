@@ -115,11 +115,13 @@ services:
             dockerfile: dockerfile/php.dockerfile
             args:
                 image: ${IMAGE}
-        ports:
-            - 127.0.0.1:8081:8080
         volumes:
             - ./config/.profile:/root/.ashrc:ro
-            - ./config/php.ini:/etc/php84/php.ini
+            - ./config/php.ini:/etc/php85/php.ini
+            # Конфиг php-fpm целиком (global + пул) вместо штатного: слушает
+            # 0.0.0.0:9000, работает от root (как раньше Unit), пишет access
+            # и error в /logs.
+            - ./config/php-fpm.conf:/etc/php85/php-fpm.conf:ro
             - ./config/:/config/
             - ./certs/:/certs/
             - ./ssh:/ssh
@@ -167,7 +169,7 @@ services:
                 image: ${IMAGE}
         volumes:
             - ./config/.profile:/root/.ashrc:ro
-            - ./config/php.ini:/etc/php84/php.ini
+            - ./config/php.ini:/etc/php85/php.ini
             - ./config/:/config/
             - ./certs/:/certs/
             - ./ssh:/ssh

@@ -110,8 +110,8 @@ public function updateJsonLocked($path, callable $fn)
 public function readJsonLocked($path)
     {
         // LOCK_SH синхронизируется с эксклюзивной блокировкой в
-        // writeJsonLocked() — при нескольких PHP-процессах (см.
-        // config/unit.json "processes") не даёт прочитать файл, пока другой
+        // writeJsonLocked() — при нескольких PHP-воркерах (см.
+        // config/php-fpm.conf, pm.max_children) не даёт прочитать файл, пока другой
         // процесс его ещё дописывает, и тем самым не даёт словить "рваное"
         // чтение и битый JSON.
         $fp = @fopen($path, 'c+');

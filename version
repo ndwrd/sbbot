@@ -1,3 +1,31 @@
+05.12.2026 v1.6
+* Крупное обновление платформы: Alpine 3.22 -> 3.25, PHP 8.4 -> 8.5.13,
+  nginx 1.28 -> 1.30.8, certbot 4.0 -> 5.10, OpenSSH 10.0 -> 10.6,
+  curl 8.14 -> 8.23, git 2.49 -> 2.56
+* NGINX Unit заменён на php-fpm: upstream Unit архивирован, из Alpine 3.24+
+  пакет убран. Пул — config/php-fpm.conf (0.0.0.0:9000, pm.max_children=4,
+  root как и раньше); nginx ходит в PHP через fastcgi (SCRIPT_FILENAME=
+  /app/index.php, исходный URI остаётся в REQUEST_URI). Путь php.ini теперь
+  /etc/php85/php.ini; host-порт 127.0.0.1:8081 (control API Unit) убран,
+  config/unit.json удалён
+* php-образ: dnslookup 1.12.0, sing-box 1.14.7, mihomo 1.19.34. У mihomo
+  теперь явно ставится бит выполнения: gunzip отдаёт 0644, и раньше запуск
+  падал с Permission denied
+* sbx: sing-box 1.14.7 собран из исходников на Go 1.26 с with_v2ray_api.
+  Вместе с тегом badlinkname нужен -checklinkname=0, иначе линкер падает
+  на encoding/json.encoderCache
+* wp: wgcf 2.3.1, microsocks зафиксирован на v1.0.5, обновлены
+  wireguard-tools, iptables, xtables-addons и iproute2
+* dnstt: релиз v1.20260501.0 (коммит 0c5c52a) на golang:1.26-alpine;
+  upstream по dumb HTTP клонируется нестабильно, поэтому пин на коммит
+  из GitHub-зеркала
+* tg: Telemt 3.5.7 -> 3.5.17 (конфиг и модули RUST_LOG совместимы)
+* CI: actions/checkout v7, docker/setup-buildx и login v4, build-push v7
+* проверка: tests/e_all.php на PHP 8.5 — 154/154 сценариев без предупреждений
+* ВАЖНО: требуется пересборка и публикация образов, не просто git pull.
+  На существующем сервере config/nginx.conf перегенерируется из шаблона при
+  старте service — возможен короткий разрыв веб-роутов при обновлении
+
 05.12.2026 v1.5.2
 * Плейсхолдеры нод в шаблонах Sing-box/Mihomo/Xray:
   ~<node>_domain~, ~<node>_wspath~, ~<node>_naive_domain~,

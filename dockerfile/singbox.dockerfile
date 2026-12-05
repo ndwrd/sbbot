@@ -1,29 +1,41 @@
 ARG image
 # build stage: собираем sing-box с нужными тегами
-FROM golang:1.24-alpine AS build
-ARG SING_BOX_VERSION=v1.14.0
+FROM golang:1.26-alpine AS build
+ARG SING_BOX_VERSION=v1.14.7
 # "Built in by default" in the docs means "default in sing-box's own Makefile/
 # release process" — a plain `go build -tags "..."` like this one gets NOTHING
 # unless listed here explicitly. This is the exact list from their own
-# release/DEFAULT_BUILD_TAGS_OTHERS (v1.14.0), plus with_v2ray_api for stats.
+# release/DEFAULT_BUILD_TAGS_OTHERS (v1.14.7), plus with_v2ray_api for stats.
+# Тег badlinkname обязателен вместе с -checklinkname=0 в ldflags (см. их
+# release/LDFLAGS): без флага линкер Go 1.26 отвергает linkname на
+# encoding/json.encoderCache в service/oomkiller.
 ARG TAGS="with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_acme,with_clash_api,with_tailscale,with_ccm,with_ocm,with_cloudflared,with_usbip,with_openvpn,with_openconnect,badlinkname,tfogo_checklinkname0,with_v2ray_api"
-# sing-box's go.mod can require a newer Go than this base image ships (e.g. v1.14.0
-# needs >=1.25.5 while this image has 1.24.x) — auto lets Go fetch that toolchain
+# sing-box's go.mod can require a newer Go than this base image ships (v1.14.7
+# needs >=1.26.0, the image has 1.26.x) — auto lets Go fetch that toolchain
 # on demand instead of hard-failing with "go.mod requires go >= X".
 ENV GOTOOLCHAIN=auto
-RUN apk add --no-cache git ca-certificates \
+# В некоторых сетях TLS-хендшейк к storage.googleapis.com (туда редиректит
+# proxy.golang.org за zip-архивами модулей) по HTTP/2 отваливается по таймауту,
+# а по HTTP/1.1 тот же файл качается. Касается только сборки образа.
+ENV GODEBUG=http2client=0
+# Кеш модулей/сборки Go вынесен из слоя: при обрыве скачивания (proxy.golang.org
+# периодически отдаёт TLS timeout) повторная сборка продолжает с места обрыва,
+# а не качает все модули заново.
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    apk add --no-cache git ca-certificates \
     && mkdir -p /out \
     && git clone --depth 1 --branch ${SING_BOX_VERSION} https://github.com/SagerNet/sing-box /sing-box \
     && cd /sing-box \
     && CGO_ENABLED=0 go build -trimpath \
         -tags "${TAGS}" \
-        -ldflags "-s -w -X 'github.com/sagernet/sing-box/constant.Version=${SING_BOX_VERSION}'" \
+        -ldflags "-s -w -checklinkname=0 -X 'github.com/sagernet/sing-box/constant.Version=${SING_BOX_VERSION}'" \
         -o /out/sing-box ./cmd/sing-box \
     && /out/sing-box version
 
 # runtime stage: как у xray-контейнера — sshd для управления из PHP
-FROM alpine:3.22
-ARG SING_BOX_VERSION=v1.14.0
+FROM ${image}
+ARG SING_BOX_VERSION=v1.14.7
 # grpcurl — готовый gRPC-клиент (как curl, только для gRPC), нужен только чтобы
 # спросить experimental.v2ray_api.StatsService у самого sing-box (тег with_v2ray_api).
 # stats.proto тянем с ТОГО ЖЕ тега sing-box, что собран выше — иначе схема может
@@ -42,4 +54,8 @@ RUN apk add --no-cache openssh openssl jq curl ca-certificates tzdata \
     && curl -fsSL "https://raw.githubusercontent.com/SagerNet/sing-box/${SING_BOX_VERSION}/experimental/v2rayapi/stats.proto" -o /etc/singbox/stats.proto \
     && sed -i 's/^package experimental\.v2rayapi;/package v2ray.core.app.stats.command;/' /etc/singbox/stats.proto
 COPY --from=build /out/sing-box /usr/bin/sing-box
+# Проверка на сборке: бинарник должен запускаться и содержать v2ray API —
+# без него не работает сбор статистики через grpcurl (тег with_v2ray_api выше).
+RUN sing-box version && sing-box version | grep -q 'with_v2ray_api' \
+    || { echo "ОТСУТСТВУЕТ with_v2ray_api В СБОРКЕ sing-box"; exit 1; }
 ENV ENV="/root/.ashrc"
