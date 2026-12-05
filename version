@@ -1,3 +1,11 @@
+05.12.2026 v1.5.2
+* Плейсхолдеры нод в шаблонах Sing-box/Mihomo/Xray:
+  ~<node>_domain~, ~<node>_wspath~, ~<node>_naive_domain~,
+  ~<node>_anytls_domain~; outbound удаляется, если нода или протокол
+  недоступны, ссылки detour/группы/route чистятся
+* Контейнеры называются по именам сервисов: php, sbx, ng, service,
+  tg, wp, dnstt, up
+
 22.11.2026 v1.5.1
 * Восстановление из консоли
 * Откат nginx.conf
