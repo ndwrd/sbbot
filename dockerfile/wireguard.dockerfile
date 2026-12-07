@@ -1,7 +1,7 @@
 ARG image
 FROM $image
 RUN apk add --no-cache --virtual .build-deps alpine-sdk git \
-    && apk add --no-cache iproute2 linux-headers iptables xtables-addons openssh wireguard-tools jq bash htop \
+    && apk add --no-cache iproute2 iptables xtables-addons openssh wireguard-tools jq bash \
     && git clone --depth 1 --branch v1.0.5 https://github.com/rofl0r/microsocks \
     && cd /microsocks \
     && make && mv microsocks /usr/bin/microsocks \

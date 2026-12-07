@@ -1403,7 +1403,8 @@ public function geoCountryCode($ip)
             CURLOPT_TIMEOUT        => 5,
         ]);
         $r = json_decode(curl_exec($ch) ?: '', true);
-        curl_close($ch);
+        // curl_close() в PHP 8.5 deprecated (и с 8.0 ничего не делает):
+        // CurlHandle освобождается сборщиком мусора.
         return $r['countryCode'] ?? null;
     }
 

@@ -1043,7 +1043,8 @@ public function dockerApi($url, $method = 'GET', $data = [])
             CURLOPT_TIMEOUT          => $method === 'GET' ? 5 : 30,
         ]);
         $r = json_decode(curl_exec($ch), true);
-        curl_close($ch);
+        // curl_close() в PHP 8.5 deprecated (и с 8.0 ничего не делает):
+        // CurlHandle освобождается сборщиком мусора.
         return $r;
     }
 
@@ -1109,7 +1110,8 @@ public function containerLogs($service, $tail = 200)
             CURLOPT_TIMEOUT          => 10,
         ]);
         $raw = (string) curl_exec($ch);
-        curl_close($ch);
+        // curl_close() в PHP 8.5 deprecated (и с 8.0 ничего не делает):
+        // CurlHandle освобождается сборщиком мусора.
         $out = '';
         $i   = 0;
         while ($i + 8 <= strlen($raw)) {

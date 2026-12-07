@@ -1,3 +1,13 @@
+05.12.2026 v1.6.2
+* убраны вызовы curl_close() — в PHP 8.5 deprecated (no-op с 8.0),
+  в debug-режиме давали E_DEPRECATED
+* php.ini: убраны disable_classes (удалён в PHP 8.5) и report_memleaks
+  (deprecated) — стартовых предупреждений не было, чистка на будущее
+* php-образ: убраны неиспользуемые mihomo, dnslookup, php85-phar/zip/iconv
+  и CLI curl; sing-box для rule-set compile собирается минимальной сборкой.
+  wg: убраны linux-headers и htop. Несжатые образы: php 438 -> 255 МБ,
+  wg 74.8 -> 61.7 МБ
+
 05.12.2026 v1.6.1
 * nginx: limit_req_log_level notice для зоны decoy — блокировки сканеров
   декоя больше не пишутся в nginx_error как [error]
