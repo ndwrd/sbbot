@@ -2592,17 +2592,7 @@ public function addClashRuleSet($c)
     {
         $p = $this->getPacConf();
         if (!empty($p['rulessetlist']) && $c['add-rule-providers']) {
-            // Имена провайдеров — короткие, как у sing-box (см. ruleSetTags()),
-            // а не сам адрес.
-            $sets = [];
-            foreach ($p['rulessetlist'] as $k => $v) {
-                [$type, $behavior, , $url] = explode(':', $k, 4) + [1 => '', 2 => '', 3 => ''];
-                if (!empty($v) && preg_match('~\.(mrs|yaml|yml)$~', $url)) {
-                    // Вид списка у mihomo известен точно — из behavior.
-                    $kind       = ['ipcidr' => 'geoip', 'domain' => 'geosite'][strtolower($behavior)] ?? null;
-                    $sets[$k] = [$type, $url, $kind];
-                }
-            }
+            $sets = $this->subscriptionRuleSetSources('clash', $p['rulessetlist']);
             $names = $this->ruleSetTags($sets);
             foreach (array_keys($sets) as $k) {
                 [$type, $behavior, $time, $url] = explode(':', $k, 4);
@@ -2698,6 +2688,15 @@ public function clashRules($c, $uid, $domain)
         return $c;
     }
 
+// В sing-box и outbounds, и endpoints доступны как цели маршрутизации.
+private function singboxOutboundTargetTags($c)
+    {
+        return array_merge(
+            array_column($c['outbounds'] ?? [], 'tag'),
+            array_column($c['endpoints'] ?? [], 'tag')
+        );
+    }
+
 // Последняя проверка перед выдачей клиенту: ссылка на несуществующую политику
 // стоит не одного правила, а всего конфига — sing-box и mihomo отвергают такой
 // файл целиком (mihomo: "proxy [X] not found"). Ссылки появляются от опечатки в
@@ -2749,7 +2748,7 @@ public function validateClientConfig($type, $c)
             return $c;
         }
 
-        $tags     = array_column($c['outbounds'] ?? [], 'tag');
+        $tags     = $this->singboxOutboundTargetTags($c);
         $fallback = [];
         foreach ($c['outbounds'] ?? [] as $o) {
             if (isset($this->outboundProtocols()[$o['type'] ?? ''])) {
@@ -3554,7 +3553,9 @@ public function pruneDanglingOutboundRefs($type, $c)
         if (empty($c[$listKey]) || !is_array($c[$listKey])) {
             return $c;
         }
-        $tags  = array_column(array_filter($c[$listKey], 'is_array'), $nameKey);
+        $tags = $type === 'sing'
+            ? $this->singboxOutboundTargetTags($c)
+            : array_column(array_filter($c[$listKey], 'is_array'), $nameKey);
         // В mihomo dialer-proxy может ссылаться и на группу, а не только на
         // прокси: группа остаётся валидной, даже если её участник удалён.
         $known = $tags;
@@ -3611,6 +3612,31 @@ public function pruneDanglingOutboundRefs($type, $c)
             }
         }
         return $c;
+    }
+
+// Имена в подписке и в меню считаем по одним источникам, сохраняя порядок
+// и исходные ключи — от них зависит нумерация совпадающих имён.
+private function subscriptionRuleSetSources($format, array $list)
+    {
+        $sets = [];
+        foreach ($list as $k => $v) {
+            if (empty($v)) {
+                continue;
+            }
+            if ($format === 'clash') {
+                [$type, $behavior, , $url] = explode(':', $k, 4) + [1 => '', 2 => '', 3 => ''];
+                if (preg_match('~\.(mrs|yaml|yml)$~', $url)) {
+                    $kind = ['ipcidr' => 'geoip', 'domain' => 'geosite'][strtolower($behavior)] ?? null;
+                    $sets[$k] = [$type, $url, $kind];
+                }
+            } else {
+                [$type, , $url] = explode(':', $k, 3) + [1 => '', 2 => ''];
+                if (preg_match('~\.srs$~', $url)) {
+                    $sets[$k] = [$type, $url];
+                }
+            }
+        }
+        return $sets;
     }
 
 // Короткие имена внешних списков правил в подписке: [ключ => [политика, url,
@@ -3676,13 +3702,7 @@ public function addRuleSet($route)
             }
             $p = $this->getPacConf();
             if (!empty($p['rulessetlist'])) {
-                $sets = [];
-                foreach ($p['rulessetlist'] as $k => $v) {
-                    [$type, $time, $url] = explode(':', $k, 3) + [1 => '', 2 => ''];
-                    if (!empty($v) && preg_match('~\.srs$~', $url)) {
-                        $sets[$k] = [$type, $url];
-                    }
-                }
+                $sets = $this->subscriptionRuleSetSources('sing', $p['rulessetlist']);
                 $tags = $this->ruleSetTags($sets);
                 foreach ($sets as $k => [$type, $url]) {
                     $time = explode(':', $k, 3)[1];

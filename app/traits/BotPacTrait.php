@@ -370,16 +370,22 @@ public function listPac($type, $page, $menu, $basename = false)
         $domains = $this->getPacConf()[$type] ?? [];
         $text    = [];
         if (!empty($domains)) {
+            $tags = [];
+            if ($type === 'rulessetlist') {
+                foreach (['sing' => 'sing-box', 'clash' => 'mihomo'] as $format => $label) {
+                    $sets = $this->subscriptionRuleSetSources($format, $domains);
+                    foreach ($this->ruleSetTags($sets) as $key => $tag) {
+                        $tags[$key] = [$label, $tag];
+                    }
+                }
+            }
             $all     = (int) ceil(count($domains) / $this->limit);
             $page    = min($page, $all - 1);
             $page    = $page < 0 ? $all - 1 : $page;
             $domains = array_slice($domains, $page * $this->limit, $this->limit, true);
             $i = 0;
             foreach ($domains as $k => $v) {
-                if ($type == 'rulessetlist') {
-                    $text[] = "<blockquote><code>$k</code></blockquote>";
-                }
-                $data[] = [
+                $row = [
                     [
                         'text'          => $this->i18n($v ? 'on' : 'off') . ' ' . ($basename ? basename($k) . ' ' : '') . (in_array($type, ['rulessetlist', 'packagelist', 'processlist', 'subnetlist']) ? $k : idn_to_utf8($k)),
                         'callback_data' => "/change$type " . ($i + $page * $this->limit) . " $page",
@@ -389,6 +395,22 @@ public function listPac($type, $page, $menu, $basename = false)
                         'callback_data' => "/delete$type " . ($i + $page * $this->limit) . " $page",
                     ],
                 ];
+                if ($type === 'rulessetlist') {
+                    $entry = '<code>' . htmlspecialchars($k) . '</code>';
+                    if (isset($tags[$k])) {
+                        [$label, $tag] = $tags[$k];
+                        $entry .= "\n$label: <code>" . htmlspecialchars($tag) . '</code>';
+                        // В copy_text Telegram принимает не больше 256 символов.
+                        if (mb_strlen($tag, 'UTF-8') <= 256) {
+                            $row[] = [
+                                'text'      => '📋',
+                                'copy_text' => ['text' => $tag],
+                            ];
+                        }
+                    }
+                    $text[] = "<blockquote>$entry</blockquote>";
+                }
+                $data[] = $row;
                 $i++;
             }
             if ($all > 1) {
