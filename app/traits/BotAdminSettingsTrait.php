@@ -478,6 +478,13 @@ public function menuLang()
 
 public function applyupdatebot()
     {
+        // снимаем метку «есть обновление»: меню не должно показывать её после
+        // апдейта. Если обновление не удастся, следующий checkVersion увидит,
+        // что удалённая версия всё ещё новее, и уведомит заново.
+        $this->updatePacConf(function ($c) {
+            unset($c['updversion']);
+            return $c;
+        });
         $this->pinBackup($this->update);
         // sendMessageDraft отвечает result: true — у черновика нет объекта
         // сообщения, а значит и message_id. Он и не нужен: update.sh шлёт свои

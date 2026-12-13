@@ -165,6 +165,26 @@ $i = [
         'en' => 'Update bot',
         'ru' => 'Обновить бота',
     ],
+    'changelog'  => [
+        'en' => 'Changelog',
+        'ru' => 'Журнал изменений',
+    ],
+    'new versions'  => [
+        'en' => 'new versions',
+        'ru' => 'новых версий',
+    ],
+    'and more versions'  => [
+        'en' => 'and more versions',
+        'ru' => 'и ещё версий',
+    ],
+    'new version'  => [
+        'en' => 'new version',
+        'ru' => 'новая версия',
+    ],
+    'have updates'  => [
+        'en' => 'have updates',
+        'ru' => 'есть обновления',
+    ],
     'success'  => [
         'en' => 'Success',
         'ru' => 'Сохранено',

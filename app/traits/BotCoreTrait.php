@@ -594,51 +594,304 @@ public function cleanQueue(): void
         $r = $this->request('getUpdates', ['offset' => -1]);
     }
 
+// строки changelog. \R без /u разбирает текст побайтово и считает переводом
+// строки байт 0x85 (NEL), а в UTF-8 это вторая половина «х» (0xD1 0x85):
+// строка рвалась на каждой «х», кусок до неё кончался висящим байтом и
+// отбрасывался как битый UTF-8. Поэтому разбор только с /u; не-UTF-8 тело
+// (зеркало/прокси перекодировал changelog в cp1251) один раз пробуем
+// перечитать как cp1251, иначе режем по \n и бракуем строки поштучно.
+protected function versionLines(string $text): array
+    {
+        $text = str_replace(["\r\n", "\r"], "\n", (string) $text);
+        if (mb_check_encoding($text, 'UTF-8')) {
+            $lines = preg_split('~\R~u', $text);
+            return is_array($lines) ? $lines : explode("\n", $text);
+        }
+        $lines    = explode("\n", $text);
+        $cyrillic = 0;
+        foreach ($lines as $line) {
+            if (preg_match('~\p{Cyrillic}~u', $line)) {
+                $cyrillic++;
+            }
+        }
+        if ($cyrillic === 0) {
+            $fixed = @mb_convert_encoding($text, 'UTF-8', 'Windows-1251');
+            if (is_string($fixed) && $fixed !== '' && mb_check_encoding($fixed, 'UTF-8') && preg_match('~\p{Cyrillic}~u', $fixed)) {
+                error_log('checkVersion: remote version decoded as windows-1251');
+                return explode("\n", $fixed);
+            }
+        }
+        return $lines;
+    }
+
+// версия из шапки changelog: «08.12.2026 v2.31.4» -> «2.31.4» (после номера
+// может быть текст — предупреждение из шапки релиза, поэтому $ не ставим)
+protected function versionHeader(string $text): string
+    {
+        foreach ($this->versionLines($text) as $line) {
+            if (preg_match('~^\s*\d{2}\.\d{2}\.\d{4}\s+v?([0-9]+(?:\.[0-9]+)*)\b~', $line, $m)) {
+                return $m[1];
+            }
+        }
+        return '';
+    }
+
+// ветка для сравнения с апстримом: detached HEAD не годится для raw-ссылки —
+// берём ветку, на которую переключает встроенный апдейт
+protected function updateBranch(): string
+    {
+        $b = trim((string) exec('git -C / rev-parse --abbrev-ref HEAD'));
+        if ($b !== '' && $b !== 'HEAD') {
+            return $b;
+        }
+        $b = trim((string) @file_get_contents('/update/branch'));
+        return $b !== '' ? $b : 'main';
+    }
+
+// changelog удалённой ветки (curl с таймаутами: file_get_contents висел на весь
+// socket timeout)
+protected function remoteVersion(string $branch): string
+    {
+        $ch = curl_init();
+        curl_setopt_array($ch, [
+            CURLOPT_URL            => 'https://raw.githubusercontent.com/ndwrd/sbbot/' . rawurlencode($branch) . '/version',
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 4,
+            CURLOPT_TIMEOUT        => 8,
+        ]);
+        $r = curl_exec($ch);
+        if (!is_string($r)) {
+            return '';
+        }
+        // тело не в UTF-8 (зеркало/прокси перекодировал changelog): пишем в
+        // лог, а битые строки отбрасывает versionBlocks()
+        if ($r !== '' && !mb_check_encoding($r, 'UTF-8')) {
+            error_log('checkVersion: remote version is not valid utf-8 (' . strlen($r) . ' bytes)');
+        }
+        return $r;
+    }
+
+// «08.12.2026 v2.31 ВНИМАНИЕ!!! …» -> ['08.12.2026', 'ВНИМАНИЕ!!! …']:
+// хвост шапки это предупреждение о релизе, терять его нельзя
+protected function versionHead(string $line): array
+    {
+        if (!preg_match('~^\s*(\d{2}\.\d{2}\.\d{4})\s+v?[0-9]+(?:\.[0-9]+)*\s*(.*)$~', $line, $m)) {
+            return ['', ''];
+        }
+        return [$m[1], trim($m[2])];
+    }
+
+// блоки changelog выше текущей версии: версия, дата, предупреждение из шапки
+// и пункты. Раньше отдавались первые 10 строк: один пункт это 200-450
+// символов, поэтому текст обрывался посреди версии. found = false значит, что
+// своей версии в удалённом файле нет (другая ветка / свой changelog).
+protected function versionBlocks(string $remote, string $current): array
+    {
+        if ($current === '' || $remote === '') {
+            return ['found' => false, 'blocks' => []];
+        }
+        $blocks = [];
+        $block  = null;
+        foreach ($this->versionLines($remote) as $line) {
+            if (!mb_check_encoding($line, 'UTF-8')) {
+                error_log('checkVersion: changelog line is not valid utf-8, skipped');
+                continue;
+            }
+            $version = $this->versionHeader($line);
+            if ($version !== '') {
+                if ($version === $current) {
+                    if ($block !== null) {
+                        $blocks[] = $block;
+                    }
+                    return ['found' => true, 'blocks' => $blocks];
+                }
+                if ($block !== null) {
+                    $blocks[] = $block;
+                }
+                [$date, $notice] = $this->versionHead($line);
+                $block = [
+                    'version' => $version,
+                    'date'    => $date,
+                    'notice'  => $notice,
+                    'items'   => [],
+                ];
+                continue;
+            }
+            if (trim($line) === '') {
+                continue;
+            }
+            // текст до первой шапки (приписка сверху) — своим блоком без номера
+            $block ??= ['version' => '', 'date' => '', 'notice' => '', 'items' => []];
+            $block['items'][] = trim($line);
+        }
+        if ($block !== null) {
+            $blocks[] = $block;
+        }
+        return ['found' => false, 'blocks' => $blocks];
+    }
+
+// пункт changelog в разметке телеграма: «- » -> «• », ведущая «тема» пункта
+// (до первого «: », если она короткая) — жирным. Всё остальное экранируется:
+// в changelog бывают «<узел>» и «>= 26.9.8», а с parse_mode HTML такое
+// сообщение telegram отклоняет целиком.
+protected function versionItemText(string $item): string
+    {
+        $item = (string) preg_replace('~^[-*•]\s+~u', '• ', trim($item));
+        $item = htmlspecialchars($item, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        if (preg_match('~^(•\s+)?([^:]{2,60}):\s~u', $item, $m) && stripos($m[2], 'http') === false) {
+            $item = $m[1] . '<b>' . $m[2] . ':</b>' . mb_substr($item, mb_strlen($m[1] . $m[2] . ':', 'UTF-8'), null, 'UTF-8');
+        }
+        return $item;
+    }
+
+// одна версия: «<b>v1.6.4</b> · 13.12.2026», предупреждение из шапки, пункты
+protected function versionBlockText(array $block): string
+    {
+        $lines = [];
+        if ($block['version'] !== '') {
+            $lines[] = '<b>v' . $block['version'] . '</b>' . ($block['date'] !== '' ? ' · ' . $block['date'] : '');
+        }
+        if ($block['notice'] !== '') {
+            $lines[] = '⚠ <i>' . htmlspecialchars($block['notice'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</i>';
+        }
+        foreach ($block['items'] as $item) {
+            $lines[] = $this->versionItemText($item);
+        }
+        return implode("\n", $lines);
+    }
+
+// сводка «все версии новее текущей»: шапка с числом версий, дальше блок на
+// версию. Режем на сообщения ТОЛЬКО по границам версий; больше $max
+// сообщений не шлём — остаток отдаём строкой «и ещё версий».
+protected function versionUpdateMessages(array $blocks, string $current, string $last = ''): array
+    {
+        // 3000 < 3096: send() не будет резать уже собранные сообщения повторно
+        $limit = 3000;
+        $max   = 6;
+        $first = $blocks[0];
+        $top   = $first['version'] !== '' ? $first['version'] : ($last !== '' ? $last : $current);
+        $head  = '🆕 v' . $current . ' → v' . $top
+            . "\n" . $this->i18n('new versions') . ': ' . count($blocks);
+        $chunks = [];
+        $buf    = $head;
+        $used   = mb_strlen($head, 'UTF-8');
+        foreach ($blocks as $k => $block) {
+            $part = $this->versionBlockText($block);
+            $len  = mb_strlen($part, 'UTF-8');
+            $sep  = $buf === '' ? 0 : 2;
+            if ($buf !== '' && $used + $sep + $len > $limit) {
+                if (count($chunks) + 1 >= $max) {
+                    $chunks[] = $buf . "\n\n" . $this->i18n('and more versions') . ': ' . (count($blocks) - $k);
+                    return $this->versionChunkLabels($chunks, $current, $top);
+                }
+                $chunks[] = $buf;
+                $buf      = '';
+                $used     = 0;
+                $sep      = 0;
+            }
+            $buf  .= str_repeat("\n", $sep) . $part;
+            $used += $sep + $len;
+        }
+        $chunks[] = $buf;
+        return $this->versionChunkLabels($chunks, $current, $top);
+    }
+
+// продолжения без шапки непонятны (какая версия, сколько ещё) — «N/M»
+protected function versionChunkLabels(array $chunks, string $current, string $top): array
+    {
+        $total = count($chunks);
+        if ($total > 1) {
+            foreach ($chunks as $i => $chunk) {
+                if ($i > 0) {
+                    $chunks[$i] = '🆕 v' . $current . ' → v' . $top . ' (' . ($i + 1) . '/' . $total . ")\n" . $chunk;
+                }
+            }
+        }
+        return $chunks;
+    }
+
 public function checkVersion()
     {
         try {
             require dirname(__DIR__) . '/config.php';
-            if (!empty($c['admin']) && (empty($this->time) || ((time() - $this->time) > 3600))) {
-                $this->time = time();
-                $current    = file_get_contents('/version');
-                $b          = exec('git -C / rev-parse --abbrev-ref HEAD');
-                // Без таймаута PHP ждёт ответа default_socket_timeout (60 с), и
-                // всё это время стоит проход cron() — в том числе сбор статусов
-                // для меню, которое после 120 с считает кэш устаревшим и
-                // собирает их само, уже в процессе опроса Telegram.
-                $last       = file_get_contents(
-                    "https://raw.githubusercontent.com/ndwrd/sbbot/$b/version",
-                    false,
-                    stream_context_create(['http' => ['timeout' => 10]])
-                );
-                if (!empty($last) && $last != $this->last && $last != $current) {
-                    $this->last = $last;
-                    $diff       = array_slice(explode("\n", $last), 0, count(explode("\n", $last)) - count(explode("\n", $current)));
-                    $diff       = array_slice($diff, 0, 10);
-                    if (!empty($diff)) {
-                        exec('git -C / fetch');
-                        foreach ($c['admin'] as $k => $v) {
-                            $this->send($v, implode("\n", $diff), 0, [
-                                [
-                                    [
-                                        'text'    => 'Changelog',
-                                        'web_app' => ['url' => "https://raw.githubusercontent.com/ndwrd/sbbot/$b/version"],
-                                    ],
-                                    [
-                                        'text'          => $this->i18n('update bot'),
-                                        'callback_data' => "/applyupdatebot",
-                                    ],
-                                ]
-                            ]);
-                        }
-                        if (!empty($this->getPacConf()['autoupdate'])) {
-                            $this->input['chat'] = $this->input['from'] = $c['admin'][0];
-                            $this->applyupdatebot();
-                        }
+            if (empty($c['admin']) || (!empty($this->time) && (time() - $this->time) <= 3600)) {
+                return;
+            }
+            $this->time = time();
+            $current    = $this->versionHeader((string) @file_get_contents('/version'));
+            if ($current === '') {
+                return;
+            }
+            $remote = $this->remoteVersion($this->updateBranch());
+            $last   = $this->versionHeader($remote);
+            $pac    = $this->getPacConf();
+            // Удалённый changelog не прочитался — это не значит, что обновления
+            // больше нет: метку не трогаем, повторим через час.
+            if ($last === '') {
+                return;
+            }
+            // Уведомляем только если удалённая версия СТРОГО новее. Раньше
+            // сравнивалось содержимое файла целиком, а «diff» считался как
+            // разница числа строк — при локальном changelog'е длиннее
+            // удалённого бот присылал обновление сразу после ручного апдейта.
+            if (!version_compare($last, $current, '>')) {
+                if (!empty($pac['updversion'])) {
+                    $this->updatePacConf(function ($c) {
+                        unset($c['updversion']);
+                        return $c;
+                    });
+                }
+                return;
+            }
+            // та же версия уже показывалась (в т.ч. до рестарта) — не повторяем
+            if (($pac['updversion'] ?? '') === $last) {
+                return;
+            }
+            $parsed   = $this->versionBlocks($remote, $current);
+            $messages = $parsed['found'] && !empty($parsed['blocks'])
+                ? $this->versionUpdateMessages($parsed['blocks'], $current, $last)
+                : [];
+            if (empty($messages)) {
+                // своей версии в удалённом файле нет (другая ветка / свой changelog)
+                $messages = [$this->i18n('new version') . ': ' . $last];
+            }
+            exec('timeout 20 git -C / fetch 2>/dev/null');
+            $sent  = false;
+            $lastI = count($messages) - 1;
+            foreach ($c['admin'] as $k => $v) {
+                foreach ($messages as $i => $text) {
+                    // кнопки — только на последнем сообщении
+                    $r = $this->send($v, $text, 0, $i === $lastI ? [
+                        [
+                            [
+                                'text'    => $this->i18n('changelog'),
+                                'web_app' => ['url' => 'https://raw.githubusercontent.com/ndwrd/sbbot/' . rawurlencode($this->updateBranch()) . '/version'],
+                            ],
+                            [
+                                'text'          => $this->i18n('update bot'),
+                                'callback_data' => '/applyupdatebot',
+                            ],
+                        ],
+                    ] : false);
+                    if (!empty($r['ok'])) {
+                        $sent = true;
                     }
                 }
             }
-        } catch (Exception $e) {
+            // метку «показали» ставим только после успешной отправки: иначе
+            // одна неудачная отправка глушит уведомление до следующей версии
+            if ($sent) {
+                $this->updatePacConf(function ($c) use ($last) {
+                    $c['updversion'] = $last;
+                    return $c;
+                });
+            }
+            if (!empty($pac['autoupdate'])) {
+                $this->input['chat'] = $this->input['from'] = $c['admin'][0];
+                $this->applyupdatebot();
+            }
+        } catch (Throwable $e) {
+            error_log('checkVersion: ' . $e->getMessage());
         }
     }
 
@@ -902,9 +1155,13 @@ public function menu($type = false, $arg = false, $return = false)
         $conf   = $this->getPacConf();
         $domain = ($conf['domain'] ?? null) ?: $this->ip;
         $hash   = $this->getHashBot();
+        $update = '';
         if ($type == false) {
-            $update = exec('git -C / rev-list --count HEAD..@{u}');
-            $branch = exec('git -C / rev-parse --abbrev-ref HEAD');
+            // наличие обновления берём из того же источника, что и уведомление
+            // (checkVersion пишет номер версии в pac) — rev-list HEAD..@{u}
+            // показывал устаревшее состояние и молчал на detached HEAD
+            $update = (string) ($conf['updversion'] ?? '');
+            $branch = $this->updateBranch();
             $backup = array_filter(explode('/', $conf['backup'] ?? ''));
             if (!empty($backup)) {
                 if (!empty(strtotime($backup[0])) && !empty(strtotime($backup[1]))) {
@@ -915,7 +1172,7 @@ public function menu($type = false, $arg = false, $return = false)
             }
             $st     = $this->menuStatus();
             $cron   = $this->dontshowcron ? '' : $this->i18n($st['cron'] ? 'on' : 'off') . ' cron';
-            $main[] = 'v' . getenv('VER') . " $branch" . ($update ? ' (have updates)' : '');
+            $main[] = 'v' . getenv('VER') . " $branch" . ($update !== '' ? ' (' . $this->i18n('have updates') . ': ' . $update . ')' : '');
             // Отдельный <code>-блок под версией: cpu/ram/disk с порогами 65/90.
             // Пустой блок (нет /proc или данных) просто не выводится.
             if (($metrics = $this->metricsBlock($st['host'] ?? [])) !== '') {
@@ -1021,11 +1278,11 @@ public function menu($type = false, $arg = false, $return = false)
         $text = $menu[$type ?: 'main' ]['text'];
         $data = $menu[$type ?: 'main' ]['data'];
 
-        if (empty($type) && $update) {
+        if (empty($type) && $update !== '') {
             array_unshift($data, [
                 [
-                    'text'    => 'Changelog',
-                    'web_app' => ['url' => "https://raw.githubusercontent.com/ndwrd/sbbot/$branch/version"],
+                    'text'    => $this->i18n('changelog'),
+                    'web_app' => ['url' => 'https://raw.githubusercontent.com/ndwrd/sbbot/' . rawurlencode($branch) . '/version'],
                 ],
                 [
                     'text'          => $this->i18n('update bot'),
