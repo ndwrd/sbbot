@@ -569,6 +569,14 @@ $i = [
         'en' => 'MTProto Port',
         'ru' => 'Порт MTProto',
     ],
+    'port applied' => [
+        'en' => 'port applied without restarting the bot',
+        'ru' => 'порт применён без перезапуска бота',
+    ],
+    'port apply failed' => [
+        'en' => 'could not apply the port on the fly, restart is required',
+        'ru' => 'не удалось применить порт на лету, нужен restart',
+    ],
 ];
 
 if (file_exists(__DIR__ . '/i18n.override.php')) {

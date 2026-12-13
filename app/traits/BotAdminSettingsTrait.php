@@ -713,9 +713,14 @@ public function configMenu()
         ];
     }
 
-public function ports()
+public function ports($notice = null)
     {
         $text[] = 'Settings -> Ports';
+        if ($notice !== null) {
+            // Результат применения порта: ✓/✕ и причина, если пересоздать
+            // контейнер не удалось.
+            $text[] = htmlspecialchars((string) $notice);
+        }
         $f      = '/docker/compose';
         // Пустой файл — нормальное состояние: hidePort()/setPort() пишут сюда
         // пустоту, когда ни один порт не переопределён, и тогда yaml_parse_file()
@@ -772,7 +777,8 @@ public function hidePort($container)
 
         $c = $content ? yaml_parse($content) : [];
 
-        if (!empty($c['services'][$container])) {
+        $enabled = !empty($c['services'][$container]);
+        if ($enabled) {
             unset($c['services'][$container]);
         } else {
             $c['services'][$container]['ports'][] = $ports[$container];
@@ -792,10 +798,24 @@ public function hidePort($container)
             file_put_contents($f, $yaml);
         }
 
+        // Применяем сразу: Docker не меняет опубликованные порты у запущенного
+        // контейнера, поэтому пересоздаём только этот сервис. Бот и остальные
+        // контейнеры не перезапускаются.
+        $applied = $enabled ? null : (int) explode(':', $ports[$container])[0];
+        $res     = $this->applyPortToContainer($container, $applied, $this->ports[$container] ?? null);
+
         $pac = $this->getPacConf();
-        $pac['restart'] = 1;
+        if (empty($res['ok'])) {
+            // Пересоздать на лету не вышло — оставляем прежнюю кнопку restart:
+            // она применит override штатным compose-путём.
+            $pac['restart'] = 1;
+        } else {
+            unset($pac['restart']);
+        }
         $this->setPacConf($pac);
-        $this->ports();
+        $this->ports(empty($res['ok'])
+            ? '✕ ' . $this->i18n('port apply failed') . ': ' . $res['err']
+            : '✓ ' . $this->i18n('port applied'));
     }
 
 public function setPort($port, $container)
@@ -814,7 +834,8 @@ public function setPort($port, $container)
 
         $c = $content ? yaml_parse($content) : [];
 
-        if (!empty($port) && is_numeric($port) && $port != 443 && $port != 80) {
+        $apply = !empty($port) && is_numeric($port) && $port != 443 && $port != 80;
+        if ($apply) {
             $c['services'][$container]['ports'] = ["$port:$ports[$container]"];
         } else {
             unset($c['services'][$container]);
@@ -834,10 +855,332 @@ public function setPort($port, $container)
             file_put_contents($f, $yaml);
         }
 
+        // Применяем сразу: пересоздаётся только этот контейнер, без restart
+        // всего проекта. При ошибке ниже появится прежняя кнопка restart.
+        $res = $this->applyPortToContainer($container, $apply ? (int) $port : null, $this->ports[$container] ?? null);
+
         $pac = $this->getPacConf();
-        $pac['restart'] = 1;
+        if (empty($res['ok'])) {
+            $pac['restart'] = 1;
+        } else {
+            unset($pac['restart']);
+        }
         $this->setPacConf($pac);
-        $this->ports();
+        $this->ports(empty($res['ok'])
+            ? '✕ ' . $this->i18n('port apply failed') . ': ' . $res['err']
+            : '✓ ' . $this->i18n('port applied'));
+    }
+
+// Разовый сбой транспорта (перезапуск dockerd, таймаут сокета) не должен
+// ронять пересоздание контейнера: повторяем один раз.
+protected function retryTransport(callable $fn)
+    {
+        try {
+            return $fn();
+        } catch (Exception $e) {
+            if (!preg_match('~Connection reset|Connection refused|Failed to connect|timed out|Empty reply~i', $e->getMessage())) {
+                throw $e;
+            }
+            usleep(700000);
+            return $fn();
+        }
+    }
+
+// Docker API для пересоздания контейнера. Отдельно от dockerApi(): здесь нужен
+// Content-Type для create и точная ошибка (код + message), чтобы откатиться.
+protected function portDockerApi($url, $method = 'GET', $payload = null)
+    {
+        $ch   = curl_init();
+        $opts = [
+            CURLOPT_URL              => "http://localhost{$url}",
+            CURLOPT_CUSTOMREQUEST    => $method,
+            CURLOPT_RETURNTRANSFER   => true,
+            CURLOPT_UNIX_SOCKET_PATH => '/var/run/docker.sock',
+            CURLOPT_CONNECTTIMEOUT   => 10,
+            CURLOPT_TIMEOUT          => 60,
+        ];
+        if ($payload !== null) {
+            $opts[CURLOPT_POSTFIELDS] = json_encode($payload);
+            $opts[CURLOPT_HTTPHEADER] = ['Content-Type: application/json'];
+        } elseif ($method !== 'GET') {
+            // POST/DELETE без тела: без Content-Length dockerd ждёт body.
+            $opts[CURLOPT_POSTFIELDS] = '';
+        }
+        curl_setopt_array($ch, $opts);
+        $res  = curl_exec($ch);
+        $err  = curl_error($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        if ($res === false) {
+            throw new Exception("docker api error: {$err}");
+        }
+        if ($code >= 400) {
+            $msg = json_decode((string) $res, true)['message'] ?? '';
+            throw new Exception("docker api http {$code}: {$url}" . ($msg ? " ({$msg})" : ''));
+        }
+        return (string) $res;
+    }
+
+// Пересоздание одного контейнера с новыми PortBindings. Остальные параметры
+// (образ, env, монтирования, сеть со статическим IP, healthcheck, sysctls)
+// переносим из inspect: docker не умеет менять опубликованные порты у
+// запущенного контейнера. При ошибке поднимаем контейнер с прежним портом.
+public function applyPortToContainer($service, $hostPort, $spec = null)
+    {
+        $http = fn($url, $method = 'GET', $payload = null) => $this->portDockerApi($url, $method, $payload);
+
+        try {
+            // В compose контейнеры названы по имени сервиса (container_name).
+            try {
+                $inspect = json_decode($http('/containers/' . rawurlencode($service) . '/json'), true) ?: [];
+            } catch (Exception $e) {
+                $inspect = [];
+            }
+            if (empty($inspect['Id'])) {
+                // Запасной путь: поиск по compose-метке. При нескольких проектах
+                // предпочитаем свой — определяем его по метке php-контейнера.
+                $project = '';
+                try {
+                    $self    = json_decode($http('/containers/php/json'), true) ?: [];
+                    $project = (string) ($self['Config']['Labels']['com.docker.compose.project'] ?? '');
+                } catch (Exception $e) {
+                }
+                $filters = rawurlencode(json_encode(['label' => ["com.docker.compose.service={$service}"]]));
+                $found   = null;
+                foreach (json_decode($http("/containers/json?all=1&filters={$filters}"), true) ?: [] as $item) {
+                    if (empty($item['Id'])) {
+                        continue;
+                    }
+                    if ($project !== '' && ($item['Labels']['com.docker.compose.project'] ?? '') === $project) {
+                        $found = $item;
+                        break;
+                    }
+                    $found = $found ?: $item;
+                }
+                if (empty($found)) {
+                    throw new Exception("container not found for service: {$service}");
+                }
+                $inspect = json_decode($http('/containers/' . $found['Id'] . '/json'), true) ?: [];
+            }
+            if (empty($inspect['Id'])) {
+                throw new Exception("container not found for service: {$service}");
+            }
+
+            $id         = $inspect['Id'];
+            $name       = ltrim((string) ($inspect['Name'] ?? ''), '/');
+            $wasRunning = !empty($inspect['State']['Running']);
+            if (empty($inspect['Config']['Image']) || $name === '') {
+                throw new Exception('can not read container config');
+            }
+
+            // старые публикации: внешний порт меняем, внутренний оставляем как был
+            $exposed  = (array) ($inspect['Config']['ExposedPorts'] ?? []);
+            $bindings = (array) ($inspect['HostConfig']['PortBindings'] ?? []);
+            foreach ($exposed as $key => $value) {
+                $exposed[$key] = new stdClass();
+            }
+            $exposedOrig = $exposed;
+            $new         = [];
+            if ($hostPort !== null) {
+                $hostPort = (int) $hostPort;
+                foreach ($bindings as $key => $b) {
+                    $new[$key] = [[
+                        'HostIp'   => (string) ($b[0]['HostIp'] ?? ''),
+                        'HostPort' => (string) $hostPort,
+                    ]];
+                }
+                if (empty($new)) {
+                    // Сервис раньше не публиковался — внутренний порт берём из
+                    // карты портов ('443' или '53/udp').
+                    $specKey = (string) ($spec ?: ($this->ports[$service] ?? ''));
+                    if ($specKey === '') {
+                        throw new Exception("unknown container port for service: {$service}");
+                    }
+                    [$cport, $proto] = array_pad(explode('/', $specKey, 2), 2, 'tcp');
+                    $key             = (int) $cport . '/' . $proto;
+                    $new[$key]       = [['HostIp' => '', 'HostPort' => (string) $hostPort]];
+                    $exposed[$key]   = new stdClass();
+                }
+            }
+
+            // Порт не изменился — пересоздавать контейнер незачем: это лишний
+            // обрыв сервиса при повторном вводе того же значения.
+            if ($hostPort === null) {
+                if (empty($bindings)) {
+                    return ['ok' => true, 'err' => '', 'id' => $id];
+                }
+            } elseif (!empty($bindings)) {
+                $same = count($bindings) === count($new);
+                foreach ($bindings as $key => $b) {
+                    $same = $same
+                        && isset($new[$key])
+                        && (string) ($b[0]['HostPort'] ?? '') === (string) $hostPort;
+                }
+                if ($same) {
+                    return ['ok' => true, 'err' => '', 'id' => $id];
+                }
+            }
+
+            // HostConfig собираем по белому списку: эхо всего inspect ломается
+            // на пустых map (php отдаёт [], docker ждёт {}).
+            $hc       = (array) ($inspect['HostConfig'] ?? []);
+            // short-синтаксис compose даёт Binds, длинный (--mount) — Mounts.
+            // Дублировать их нельзя, поэтому Mounts берём только если Binds пуст.
+            $binds    = (array) ($hc['Binds'] ?? []);
+            $hostConf = [
+                'Binds'          => $binds,
+                'PortBindings'   => (object) $new,
+                'RestartPolicy'  => $hc['RestartPolicy'] ?? ['Name' => 'no', 'MaximumRetryCount' => 0],
+                'NetworkMode'    => $hc['NetworkMode'] ?? 'default',
+                'Ulimits'        => (array) ($hc['Ulimits'] ?? []),
+                'LogConfig'      => [
+                    'Type'   => $hc['LogConfig']['Type'] ?? 'json-file',
+                    'Config' => (object) ($hc['LogConfig']['Config'] ?? []),
+                ],
+                'ExtraHosts'     => (array) ($hc['ExtraHosts'] ?? []),
+                'Dns'            => (array) ($hc['Dns'] ?? []),
+                'DnsOptions'     => (array) ($hc['DnsOptions'] ?? []),
+                'DnsSearch'      => (array) ($hc['DnsSearch'] ?? []),
+                'CapAdd'         => (array) ($hc['CapAdd'] ?? []),
+                'CapDrop'        => (array) ($hc['CapDrop'] ?? []),
+                'Devices'        => (array) ($hc['Devices'] ?? []),
+                'SecurityOpt'    => (array) ($hc['SecurityOpt'] ?? []),
+                'Links'          => (array) ($hc['Links'] ?? []),
+                'VolumesFrom'    => (array) ($hc['VolumesFrom'] ?? []),
+                'GroupAdd'       => (array) ($hc['GroupAdd'] ?? []),
+                'Privileged'     => (bool) ($hc['Privileged'] ?? false),
+                'ReadonlyRootfs' => (bool) ($hc['ReadonlyRootfs'] ?? false),
+                'Init'           => (bool) ($hc['Init'] ?? false),
+            ];
+            if (!empty($hc['Sysctls'])) {
+                $hostConf['Sysctls'] = (object) $hc['Sysctls'];
+            }
+            if (!empty($hc['Tmpfs'])) {
+                $hostConf['Tmpfs'] = (object) $hc['Tmpfs'];
+            }
+            if (empty($binds) && !empty($hc['Mounts'])) {
+                $hostConf['Mounts'] = $hc['Mounts'];
+            }
+            foreach (['Memory', 'MemorySwap', 'NanoCpus', 'CpuShares', 'CpuQuota', 'CpuPeriod', 'ShmSize', 'PidsLimit', 'OomScoreAdj'] as $resource) {
+                if (!empty($hc[$resource])) {
+                    $hostConf[$resource] = $hc[$resource];
+                }
+            }
+
+            $config = [
+                'Hostname'     => (string) ($inspect['Config']['Hostname'] ?? ''),
+                'Domainname'   => (string) ($inspect['Config']['Domainname'] ?? ''),
+                'User'         => (string) ($inspect['Config']['User'] ?? ''),
+                'Env'          => (array) ($inspect['Config']['Env'] ?? []),
+                'Cmd'          => $inspect['Config']['Cmd'] ?? null,
+                'Entrypoint'   => $inspect['Config']['Entrypoint'] ?? null,
+                'Image'        => (string) $inspect['Config']['Image'],
+                'Labels'       => (object) ((array) ($inspect['Config']['Labels'] ?? [])),
+                'WorkingDir'   => (string) ($inspect['Config']['WorkingDir'] ?? ''),
+                'ExposedPorts' => (object) $exposed,
+                'HostConfig'   => $hostConf,
+            ];
+            if (!empty($inspect['Config']['StopSignal'])) {
+                $config['StopSignal'] = $inspect['Config']['StopSignal'];
+            }
+            if (!empty($inspect['Config']['StopTimeout'])) {
+                $config['StopTimeout'] = $inspect['Config']['StopTimeout'];
+            }
+            if (!empty($inspect['Config']['Healthcheck']['Test'])) {
+                $config['Healthcheck'] = $inspect['Config']['Healthcheck'];
+            }
+
+            // Сеть и статический IP: адрес освобождается после удаления старого.
+            $endpoints = [];
+            foreach ((array) ($inspect['NetworkSettings']['Networks'] ?? []) as $net => $netCfg) {
+                $ep = [];
+                if (!empty($netCfg['IPAMConfig']['IPv4Address'])) {
+                    $ep['IPAMConfig']['IPv4Address'] = $netCfg['IPAMConfig']['IPv4Address'];
+                }
+                if (!empty($netCfg['GlobalIPv6Address'])) {
+                    $ep['IPAMConfig']['IPv6Address'] = $netCfg['GlobalIPv6Address'];
+                }
+                // Старый короткий id в алиасах новому контейнеру не нужен.
+                $aliases = array_values(array_filter(
+                    (array) ($netCfg['Aliases'] ?? []),
+                    fn($a) => $a !== substr($id, 0, 12)
+                ));
+                if ($aliases) {
+                    $ep['Aliases'] = $aliases;
+                }
+                if ($ep) {
+                    $endpoints[$net] = $ep;
+                }
+            }
+            if (!empty($endpoints)) {
+                $config['NetworkingConfig'] = ['EndpointsConfig' => $endpoints];
+            }
+
+            // stop → remove → create → start; при ошибке — откат на прежние порты
+            $timeout = (int) ($inspect['Config']['StopTimeout'] ?? 10);
+            $this->retryTransport(function () use ($http, $id, $timeout) {
+                try {
+                    $http("/containers/{$id}/stop?t={$timeout}", 'POST');
+                } catch (Exception $e) {
+                    if (stripos($e->getMessage(), 'is not running') === false) {
+                        throw $e;
+                    }
+                }
+            });
+            $this->retryTransport(function () use ($http, $id) {
+                try {
+                    $http("/containers/{$id}?force=1&v=0", 'DELETE');
+                } catch (Exception $e) {
+                    if (stripos($e->getMessage(), 'No such container') === false) {
+                        throw $e;
+                    }
+                }
+            });
+
+            $create = function (array $payload) use ($http, $name, $wasRunning) {
+                $newId = $this->retryTransport(function () use ($http, $name, $payload) {
+                    $created = json_decode($http('/containers/create?name=' . rawurlencode($name), 'POST', $payload), true) ?: [];
+                    if (empty($created['Id'])) {
+                        throw new Exception('container create failed');
+                    }
+                    return $created['Id'];
+                });
+                if ($wasRunning) {
+                    try {
+                        $this->retryTransport(function () use ($http, $newId) {
+                            $http("/containers/{$newId}/start", 'POST');
+                        });
+                    } catch (Exception $e) {
+                        // не оставляем полусозданный контейнер — иначе откат
+                        // упрётся в занятое имя
+                        try {
+                            $http("/containers/{$newId}?force=1&v=0", 'DELETE');
+                        } catch (Exception $e2) {
+                        }
+                        throw $e;
+                    }
+                }
+                return $newId;
+            };
+
+            try {
+                $newId = $create($config);
+            } catch (Exception $e) {
+                // Откат: тот же контейнер, но с прежними PortBindings.
+                $rollback                               = $config;
+                $rollback['HostConfig']['PortBindings'] = (object) $bindings;
+                $rollback['ExposedPorts']               = (object) $exposedOrig;
+                try {
+                    $create($rollback);
+                } catch (Exception $e2) {
+                    return ['ok' => false, 'err' => $e->getMessage() . ' / rollback failed: ' . $e2->getMessage()];
+                }
+                return ['ok' => false, 'err' => $e->getMessage()];
+            }
+
+            return ['ok' => true, 'err' => '', 'id' => $newId];
+        } catch (Exception | Error $e) {
+            return ['ok' => false, 'err' => $e->getMessage()];
+        }
     }
 
 public function logs()
