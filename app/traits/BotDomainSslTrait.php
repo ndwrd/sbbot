@@ -298,7 +298,28 @@ public function getDomain($cdn = false)
 
 public function setUpstreamDomain($domain)
     {
-        $nginx = file_get_contents('/config/upstream.conf');
+        $nginx = (string) @file_get_contents('/config/upstream.conf');
+        // Рабочий upstream.conf в .gitignore и переживает обновления, поэтому
+        // лимиты из шаблона сами в него не попадут. Доводим старые установки
+        // один раз — дальше файл уже содержит новый блок.
+        if ($nginx !== '' && strpos($nginx, 'worker_rlimit_nofile') === false) {
+            $nginx = preg_replace(
+                '~^(worker_processes[^\n]*\n)~m',
+                "$1worker_rlimit_nofile 65535;\n",
+                $nginx,
+                1
+            ) ?? $nginx;
+        }
+        if ($nginx !== ''
+            && strpos($nginx, 'worker_connections  8192') === false
+            && strpos($nginx, 'worker_connections 8192') === false) {
+            $nginx = preg_replace(
+                '~events\s*\{[^}]*\}~',
+                "events {\n    worker_connections  8192;\n    multi_accept  on;\n}",
+                $nginx,
+                1
+            ) ?? $nginx;
+        }
         $t = preg_replace('~#domain.+#domain~s', "#domain\n$domain reality;\n#domain", $nginx);
         file_put_contents('/config/upstream.conf', $t);
         $this->ssh("nginx -s reload 2>&1", 'up');

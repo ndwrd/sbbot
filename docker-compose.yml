@@ -9,6 +9,14 @@ x-sbbot-labels:
       &sbbot-labels
       com.sbbot.version: "${VER:-dev}"
 
+# На одно проксируемое соединение nginx нужно 2 fd (клиент + upstream), а
+# дефолтный nofile в docker (1024) кончается раньше, чем worker_connections.
+x-ulimits:
+      &default-ulimits
+      nofile:
+          soft: 65535
+          hard: 65535
+
 networks:
     default:
         enable_ipv6: true
@@ -62,6 +70,7 @@ services:
             default:
                 ipv4_address: 10.10.0.10
         logging: *default-logging
+        ulimits: *default-ulimits
     ng:
         image: ghcr.io/ndwrd/sbbot/ng:latest
         build:
@@ -99,6 +108,7 @@ services:
             internal:
                 ipv4_address: 10.10.1.2
         logging: *default-logging
+        ulimits: *default-ulimits
         depends_on:
             php:
                 condition: service_healthy
@@ -156,6 +166,7 @@ services:
         extra_hosts:
             - "host.docker.internal:host-gateway"
         logging: *default-logging
+        ulimits: *default-ulimits
         healthcheck:
             test: ["CMD", "/bin/sh", "/check_file.sh"]
             interval: 5s
@@ -200,6 +211,7 @@ services:
             default:
                 ipv4_address: 10.10.0.15
         logging: *default-logging
+        ulimits: *default-ulimits
         depends_on:
             - up
             - ng
@@ -253,6 +265,7 @@ services:
             default:
                 ipv4_address: 10.10.0.8
         logging: *default-logging
+        ulimits: *default-ulimits
     sbx:
         image: ghcr.io/ndwrd/sbbot/sbx:latest
         build:
@@ -290,6 +303,7 @@ services:
             internal:
                 ipv4_address: 10.10.1.19
         logging: *default-logging
+        ulimits: *default-ulimits
     wp:
         image: ghcr.io/ndwrd/sbbot/wg:latest
         build:
@@ -330,6 +344,7 @@ services:
             default:
                 ipv4_address: 10.10.0.13
         logging: *default-logging
+        ulimits: *default-ulimits
         # Проверка самого выхода через WARP, а не только живости процесса:
         # microsocks может слушать и при мёртвом туннеле, а маршрут при этом
         # уводит трафик в никуда. WARP=off в trace значит, что запрос ушёл
@@ -371,3 +386,4 @@ services:
             default:
                 ipv4_address: 10.10.0.16
         logging: *default-logging
+        ulimits: *default-ulimits
