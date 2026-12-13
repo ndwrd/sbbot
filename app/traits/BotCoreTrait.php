@@ -1095,9 +1095,6 @@ public function collectMenuStatus()
             'singbox' => (bool) $this->ssh('pgrep sing-box', 'sbx'),
             'mtproto' => $this->tgRunning() && (empty($pac['tgUserOff']) || (!empty($pac['tgWeb']) && $this->tgWebHost($pac) !== '')),
             'dnstt'   => !empty($this->getPacConf()['dnsttUsed']) && (bool) $this->ssh('pgrep dnstt-server', 'dnstt'),
-            // Метрики хоста снимаются здесь же, в cron: меню читает готовый
-            // файл и не тратит 200 мс на окно замера при каждом открытии.
-            'host'    => $this->getHostStats(),
         ] + $this->warpMenuStatus();
     }
 
@@ -1173,11 +1170,6 @@ public function menu($type = false, $arg = false, $return = false)
             $st     = $this->menuStatus();
             $cron   = $this->dontshowcron ? '' : $this->i18n($st['cron'] ? 'on' : 'off') . ' cron';
             $main[] = 'v' . getenv('VER') . " $branch" . ($update !== '' ? ' (' . $this->i18n('have updates') . ': ' . $update . ')' : '');
-            // Отдельный <code>-блок под версией: cpu/ram/disk с порогами 65/90.
-            // Пустой блок (нет /proc или данных) просто не выводится.
-            if (($metrics = $this->metricsBlock($st['host'] ?? [])) !== '') {
-                $main[] = "<code>$metrics</code>";
-            }
 
             if (!empty($conf['domain'])) {
                 $main[] = '';
@@ -1555,8 +1547,8 @@ public function metricIcon(float $percent): string
         return $p >= 65 ? $this->i18n('warn') : $this->i18n('on');
     }
 
-// Блок метрик главного меню. Значения приходят готовыми из menu_status.json
-// (collectMenuStatus -> getHostStats), поэтому при открытии меню замеров нет.
+// Блок метрик хоста для карточек Sing-box/ноды. Значения приходят из
+// getHostStats(); в главном меню блок не показывается.
 public function metricsBlock(array $host): string
     {
         if (empty($host['memTotal']) && empty($host['diskTotal'])) {
@@ -1565,9 +1557,9 @@ public function metricsBlock(array $host): string
         $pct  = fn($v) => (int) round((float) $v) . '%';
         $text = $this->alignColumns([
             [
-                $this->metricIcon((float) ($host['cpu'] ?? 0)) . ' cpu',
-                $this->metricIcon((float) ($host['mem'] ?? 0)) . ' ram',
-                $this->metricIcon((float) ($host['disk'] ?? 0)) . ' disk',
+                $this->metricIcon((float) ($host['cpu'] ?? 0)) . ' ' . $this->i18n('CPU'),
+                $this->metricIcon((float) ($host['mem'] ?? 0)) . ' ' . $this->i18n('MEM'),
+                $this->metricIcon((float) ($host['disk'] ?? 0)) . ' ' . $this->i18n('DISK'),
             ],
             [
                 $pct($host['cpu'] ?? 0),
@@ -1575,13 +1567,24 @@ public function metricsBlock(array $host): string
                 $pct($host['disk'] ?? 0),
             ],
             [
-                'load ' . ($host['load'] ?? 0),
+                $this->i18n('load') . ' ' . ($host['load'] ?? 0),
                 $this->sizePair((float) ($host['memUsed'] ?? 0), (float) ($host['memTotal'] ?? 0)),
                 $this->sizePair((float) ($host['diskUsed'] ?? 0), (float) ($host['diskTotal'] ?? 0)),
             ],
         ]);
         // хвостовые пробелы выравнивания в <code> не нужны
         return implode("\n", array_map('rtrim', explode("\n", $text)));
+    }
+
+// Строка System в Stats: блок с порогами или прежняя одна строка, если данных
+// о памяти/диске нет (например, нода ещё на версии без memTotal/diskTotal).
+public function hostMetricsText(array $host): string
+    {
+        $block = $this->metricsBlock($host);
+        if ($block !== '') {
+            return '<code>' . $block . '</code>';
+        }
+        return 'CPU ' . ($host['cpu'] ?? 0) . '% · MEM ' . ($host['mem'] ?? 0) . '% · DISK ' . ($host['disk'] ?? 0) . '%';
     }
 
 public function formatUptime($seconds)

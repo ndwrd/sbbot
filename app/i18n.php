@@ -101,6 +101,22 @@ $i = [
         'en' => '🟡',
         'ru' => '🟡',
     ],
+    'CPU' => [
+        'en' => 'CPU',
+        'ru' => 'CPU',
+    ],
+    'MEM' => [
+        'en' => 'MEM',
+        'ru' => 'MEM',
+    ],
+    'DISK' => [
+        'en' => 'DISK',
+        'ru' => 'DISK',
+    ],
+    'load' => [
+        'en' => 'Load',
+        'ru' => 'Нагрузка',
+    ],
     'off'  => [
         'en' => '🔴',
         'ru' => '🔴',
@@ -124,6 +140,18 @@ $i = [
     'backup'  => [
         'en' => 'Autobackup',
         'ru' => 'Автобэкап',
+    ],
+    'node backup'  => [
+        'en' => 'backup',
+        'ru' => 'бэкап',
+    ],
+    'backup ok'  => [
+        'en' => 'ok',
+        'ru' => 'ok',
+    ],
+    'backup failed'  => [
+        'en' => 'failed',
+        'ru' => 'не удался',
     ],
     'logs'  => [
         'en' => 'Logs',
@@ -164,6 +192,10 @@ $i = [
     'update bot'  => [
         'en' => 'Update bot',
         'ru' => 'Обновить бота',
+    ],
+    'update to'  => [
+        'en' => 'update to',
+        'ru' => 'обновить до',
     ],
     'changelog'  => [
         'en' => 'Changelog',

@@ -232,7 +232,16 @@ public function nodeMenu($id)
             : null;
         $text[] = "Menu -> " . $this->i18n('nodes') . " -> {$node['label']}";
         if (!empty($svc['version'])) {
-            $text[] = trim("v{$svc['version']} " . ($svc['branch'] ?? ''));
+            $version = trim("v{$svc['version']} " . ($svc['branch'] ?? ''));
+            // Нода отстала от главного — показываем, до какой версии обновить.
+            // Сравнение по номеру, а не по строке: 1.6.10 > 1.6.9.
+            $main = $this->botVersion();
+            if (preg_match('~^\d+(?:\.\d+)+$~', (string) $svc['version'])
+                && preg_match('~^\d+(?:\.\d+)+$~', $main)
+                && version_compare((string) $svc['version'], $main, '<')) {
+                $version .= ' ⚠ ' . $this->i18n('update to') . ' ' . $main;
+            }
+            $text[] = $version;
         }
         $text[] = 'IP: ' . $this->nodeAddress($node);
         $text[] = "$dot $status";
@@ -730,7 +739,7 @@ public function nodeStats($id)
         $text[] = "Menu -> " . $this->i18n('nodes') . " -> {$node['label']} -> Stats";
         $text[] = '<blockquote>';
         $text[] = '<b>' . $this->i18n('system') . '</b>';
-        $text[] = "CPU {$host['cpu']}% · MEM {$host['mem']}% · DISK {$host['disk']}%";
+        $text[] = $this->hostMetricsText($host);
         $text[] = 'Sing-box uptime: ' . $this->formatUptime($sys['uptime'] ?? 0);
         $text[] = '</blockquote>';
         // queryV2raySingboxStats() отдаёт плоскую структуру (download/upload
@@ -830,6 +839,44 @@ public function nodeRestart($id)
         $this->nodeMenu($id);
     }
 
+// Бэкап конфига ноды перед обновлением: export() даёт pac, сертификаты,
+// sing-box/dnstt/mtproto, а docker-compose.override.yml (порты) лежит на
+// хосте ноды и в export() не попадает. Кладём оба файла в /config/node_backups,
+// чтобы после неудачного update было чем откатиться.
+public function nodeBackup($id)
+    {
+        $node = $this->getNode($id);
+        if (empty($node['ip'])) {
+            return false;
+        }
+        $raw  = trim((string) $this->ssh('php /app/backup.php', 'php', true, '/dev/null', $node['ip']));
+        $json = json_decode($raw, true);
+        if ($raw === '' || !is_array($json) || empty($json)) {
+            return false;
+        }
+        $dir = '/config/node_backups';
+        if (!is_dir($dir) && !@mkdir($dir, 0777, true) && !is_dir($dir)) {
+            return false;
+        }
+        $base = $dir . '/' . $id . '-' . date('Ymd-His');
+        if (@file_put_contents("$base.json", $raw) === false) {
+            return false;
+        }
+        $override = (string) $this->ssh('cat ~/sbbot/docker-compose.override.yml 2>/dev/null', null, true, '/dev/null', $node['ip']);
+        if (trim($override) !== '') {
+            @file_put_contents("$base.override.yml", $override);
+        }
+        // Держим последние 5 бэкапов на ноду, иначе каталог растёт с каждым
+        // обновлением.
+        $jsons = glob("$dir/$id-*.json") ?: [];
+        sort($jsons);
+        foreach (array_slice($jsons, 0, max(0, count($jsons) - 5)) as $old) {
+            @unlink($old);
+            @unlink(substr($old, 0, -5) . '.override.yml');
+        }
+        return $base;
+    }
+
 public function nodeUpdate($id)
     {
         // Тот же /update/pipe, что и restart(), только cmd=1 — update.sh на
@@ -841,12 +888,24 @@ public function nodeUpdate($id)
         if (empty($node)) {
             return;
         }
+        // Бэкап — до update: после git reset/pull локальные правки уже не
+        // вернуть. Неудача бэкапа не блокирует обновление, но видна в статусе.
+        $backup     = (string) $this->nodeBackup($id);
+        $backupText = $this->i18n('node backup') . ': '
+            . ($backup !== '' ? $this->i18n('backup ok') : $this->i18n('backup failed'));
         // Версию спрашиваем ДО запуска обновления, пока нода ещё отвечает:
         // по смене версии checkNodeUpdating() и поймёт, что всё закончилось.
         $from = trim((string) $this->nodeConsole($node['ip'], 'botVersion'));
         $this->ssh('echo 1 > ~/sbbot/update/pipe', null, true, '/dev/null', $node['ip']);
-        // Эту строку дальше правит checkNodeUpdating() из cron.
-        $this->startNodeOperation($id, 'updating', $from, "{$node['label']}: ⏳ {$this->i18n('node updating')}");
+        // Эту строку дальше правит checkNodeUpdating() из cron; note с бэкапом
+        // сохраняется в операции и дописывается к каждому обновлению статуса.
+        $this->startNodeOperation(
+            $id,
+            'updating',
+            $from,
+            "{$node['label']}: ⏳ {$this->i18n('node updating')}\n{$backupText}",
+            $backupText
+        );
         $this->nodeMenu($id);
     }
 
@@ -1209,11 +1268,11 @@ public function bootId()
 
 // Запомнить операцию над нодой, которую дальше ведёт trackNodeOperation():
 // в чат уходит строка с ⏳, и её id сохраняется в записи ноды.
-public function startNodeOperation($id, $field, $from, $text)
+public function startNodeOperation($id, $field, $from, $text, $note = '')
     {
         $r   = $this->send($this->input['chat'], $text);
         $msg = $r['result']['message_id'] ?? null;
-        $this->updatePacConf(function ($c) use ($id, $field, $msg, $from) {
+        $this->updatePacConf(function ($c) use ($id, $field, $msg, $from, $note) {
             if (!isset($c['nodes'][$id]) || empty($msg)) {
                 return null;
             }
@@ -1223,6 +1282,7 @@ public function startNodeOperation($id, $field, $from, $text)
                 'from'      => $from,
                 'startedAt' => time(),
                 'lastPing'  => time(),
+                'note'      => (string) $note,
             ];
             return $c;
         });
@@ -1249,15 +1309,18 @@ public function trackNodeOperation($field, callable $done, $timeout, $waitKey, $
             $label   = $node['label'] ?? $id;
             $elapsed = time() - ($u['startedAt'] ?? time());
             $ok      = $done($node, $u, $elapsed);
+            // note — например, «бэкап: ok/failed»; переживает все правки статуса
+            $note    = trim((string) ($u['note'] ?? ''));
+            $tail    = $note !== '' ? "\n" . $note : '';
             if ($ok !== null) {
-                $this->update($u['chat'], $u['messageId'], "$label: ✅ $ok");
+                $this->update($u['chat'], $u['messageId'], "$label: ✅ $ok" . $tail);
                 $ops[$id] = null;
             } elseif ($elapsed > $timeout) {
-                $this->update($u['chat'], $u['messageId'], "$label: ⚠️ " . $this->i18n($timeoutKey));
+                $this->update($u['chat'], $u['messageId'], "$label: ⚠️ " . $this->i18n($timeoutKey) . $tail);
                 $ops[$id] = null;
             } elseif (time() - ($u['lastPing'] ?? 0) >= 30) {
                 $min = (int) floor($elapsed / 60);
-                $this->update($u['chat'], $u['messageId'], "$label: ⏳ " . $this->i18n($waitKey) . " {$min} " . $this->i18n('min'));
+                $this->update($u['chat'], $u['messageId'], "$label: ⏳ " . $this->i18n($waitKey) . " {$min} " . $this->i18n('min') . $tail);
                 $ops[$id] = time();
             }
         }

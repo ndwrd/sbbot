@@ -1167,7 +1167,7 @@ public function statsMenu()
         $text[] = '';
         $text[] = '<blockquote>';
         $text[] = '<b>System</b>';
-        $text[] = "CPU {$host['cpu']}% · MEM {$host['mem']}% · DISK {$host['disk']}%";
+        $text[] = $this->hostMetricsText($host);
         $text[] = 'Sing-box uptime: ' . $this->formatUptime($sys['uptime'] ?? 0);
         $text[] = 'Sing-box memory: ' . $this->getMB($sys['alloc'] ?? 0);
         $text[] = '</blockquote>';
