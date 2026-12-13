@@ -322,11 +322,25 @@ services:
             - path: ./override.env
               required: false
         stop_grace_period: 1s
+        # Если контейнер упал (не ручной stop/down — на них политика не действует),
+        # поднимаем его обратно: WARP нужен серверному выходу.
+        restart: on-failure
         working_dir: /etc/warp
         networks:
             default:
                 ipv4_address: 10.10.0.13
         logging: *default-logging
+        # Проверка самого выхода через WARP, а не только живости процесса:
+        # microsocks может слушать и при мёртвом туннеле, а маршрут при этом
+        # уводит трафик в никуда. WARP=off в trace значит, что запрос ушёл
+        # напрямую — тоже unhealthy.
+        healthcheck:
+            test: ["CMD", "/bin/sh", "-c", "pgrep -x microsocks >/dev/null && wget -q -O - -T 5 https://1.1.1.1/cdn-cgi/trace | grep -Eq 'warp=(on|plus)'"]
+            interval: 60s
+            timeout: 10s
+            retries: 3
+            # регистрация аккаунта и поднятие туннеля при первом старте
+            start_period: 90s
     dnstt:
         image: ghcr.io/ndwrd/sbbot/dnstt:latest
         build:

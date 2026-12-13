@@ -67,6 +67,10 @@ restore-check: # проверка файла бэкапа без восстан�
 	docker compose exec -T php php restore.php --check < "$(or $(FILE),backup.json)"
 mtproto:
 	docker compose exec php php mtproto.php
+warp: # состояние серверного WARP (on/plus/off)
+	docker compose exec -T php php console.php warpStatus
+warp-key: # ключ WARP+ для серверного туннеля: make warp-key KEY=xxx (пусто — снять)
+	docker compose exec -T php php console.php warpKey "$(KEY)"
 cron: # установка задачи в cron для автозапуска при перезагрузке
 	@(crontab -l 2>/dev/null | grep -v "cd /root/sbbot && make r"; echo "@reboot until docker info >/dev/null 2>&1; do sleep 2; done; cd /root/sbbot && make r") | crontab -
 uncron: # удаление задачи из cron

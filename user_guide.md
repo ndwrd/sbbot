@@ -384,12 +384,27 @@ fake-домен и порт переносятся как есть, поэтом
 Проверить Warp вручную (на Боте или ноде):
 
 ```bash
-cd ~/sbbot && docker compose exec -T sbx curl -s -m 20 -x socks5://wp:1080 -w "tls=%{time_appconnect} total=%{time_total}\n" https://cloudflare.com/cdn-cgi/trace | grep -E "warp|colo|tls"
+cd ~/sbbot && make warp
+# или полная картина: туннель, handshake, эндпоинт и выход
+docker compose exec -T wp sh -c 'wg show all; wget -q -O - -T 8 https://1.1.1.1/cdn-cgi/trace' | grep -E 'handshake|endpoint|warp=|loc='
 ```
 
-`warp=on` или `warp=plus` — работает; `tls` — сколько занял путь через туннель.
-Состояние самого туннеля: `docker compose exec wp wg show` — строка
-`latest handshake` должна быть не старше двух-трёх минут.
+`warp=on` или `warp=plus` — работает. Docker healthcheck у `wp` проверяет тот же
+выход раз в минуту, поэтому `docker compose ps wp` показывает healthy/unhealthy,
+а cron перезапускает контейнер, если выход не восстановился за 15 минут.
+Строка `latest handshake` должна быть не старше двух-трёх минут — keepalive 25 с
+поддерживается автоматически.
+
+Ключ WARP+ для серверного туннеля задаётся на сервере (меню WARP в боте нет):
+
+```bash
+cd ~/sbbot && make warp-key KEY=xxxxxxxxxxxxxxxxxxxxxxxxxx
+```
+
+Ключ пишется в `pac.json` и применяется при перезапуске `wp`. Пустой ключ
+(`make warp-key KEY=`) убирает его из конфигурации; сам аккаунт Cloudflare
+остаётся с прежним ключом — снять WARP+ у уже зарегистрированного аккаунта
+через wgcf нельзя.
 
 ## Защита от сканирования и блокировка адресов
 

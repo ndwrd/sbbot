@@ -20,95 +20,42 @@ public function warpPlus()
 
 public function addWarpPlus($key)
     {
-        $c    = $this->getPacConf();
+        // Меню WARP из бота убрано, но старые сообщения с кнопкой «set key»
+        // могут остаться в чате — поэтому вход сохранён. Всю работу с профилем
+        // теперь делает start_wp.sh при перезапуске контейнера (единый путь
+        // для консоли и старых кнопок), здесь только запись ключа и рестарт.
         $chat = $this->input['chat'];
-        $log  = '';
-
-        $step = function($label, $cmd, $container) use ($chat, &$log) {
-            $log .= "$label...";
-            $this->sendDraft($chat, 1, $log);
-            $out = trim($this->ssh($cmd, $container));
-            $log .= $out ? "\n$out\n" : " ok\n";
-            $this->sendDraft($chat, 1, $log);
-            return empty($out); // true = success (no output = exit 0)
-        };
-
-        if (!$step('stopping warp', 'wg-quick down /etc/warp/wgcf-profile.conf 2>/dev/null || wg-quick down /etc/warp/wgcf-profile-v4.conf 2>/dev/null || true', 'wp')) {
-            $this->send($chat, $log);
+        $key  = trim((string) $key);
+        if ($key !== '' && !preg_match('~^[A-Za-z0-9+/=_-]{10,64}$~', $key)) {
+            $this->send($chat, 'wrong key');
+            sleep(2);
+            $this->warp();
             return;
         }
-
-        if (!$step('removing old profile', 'rm -f /etc/warp/wgcf-profile.conf /etc/warp/wgcf-profile-v4.conf /etc/warp/wgcf-account.toml', 'wp')) {
-            $this->send($chat, $log);
-            return;
-        }
-
-        if (!$step('[warp] Registering WARP account...', 'cd /etc/warp && wgcf register --accept-tos', 'wp')) {
-            $this->send($chat, $log);
-            return;
-        }
-
-        if (!empty($key)) {
-            $c['warp'] = $key;
-            if (!$step('setting license key', "sed -i 's/^license_key.*/license_key = \"$key\"/' /etc/warp/wgcf-account.toml", 'wp')) {
-                $this->send($chat, $log);
-                return;
-            }
-            if (!$step('applying license key', 'cd /etc/warp && wgcf update', 'wp')) {
-                $this->send($chat, $log);
-                return;
-            }
-        } else {
-            unset($c['warp']);
-        }
-        $this->setPacConf($c);
-
-        if (!$step('generating profile', 'cd /etc/warp && wgcf generate', 'wp')) {
-            $this->send($chat, $log);
-            return;
-        }
-        // wg-quick в контейнере не может управлять /etc/resolv.conf (его
-        // монтирует Docker): resolvconf падает, и wg-quick откатывает
-        // интерфейс. Поэтому DNS из профиля убираем.
-        $this->ssh("sed -i '/^DNS.*=/d' /etc/warp/wgcf-profile.conf", 'wp');
-        // WARP работаем только по IPv4; профиль без IPv6 собираем отдельно,
-        // чтобы основной профиль на томе оставался как сгенерировал wgcf.
-        $this->ssh("(umask 077; grep -v -e '^Address[[:space:]]*=.*:' -e '^AllowedIPs[[:space:]]*=.*::' /etc/warp/wgcf-profile.conf > /etc/warp/wgcf-profile-v4.conf)", 'wp');
-
-        // if ! out=$(...) вместо ${PIPESTATUS[0]}: root shell в контейнере wp —
-        // /bin/sh (busybox ash), PIPESTATUS там нет. На успехе команда ничего не
-        // печатает ($step считает пустой вывод успехом), на ошибке — печатает
-        // вывод и выходит с кодом 1.
-        $started = $step('starting warp', 'if ! out=$(wg-quick up /etc/warp/wgcf-profile-v4.conf 2>&1); then printf "%s\n" "${out:-wg-quick up failed}"; exit 1; fi', 'wp');
-
-        if (!$started) {
-            $this->send($chat, $log);
-            return;
-        }
-
-        sleep(1);
-        // sendMessageDraft closes only when sendMessage is called — send a dummy and delete it
-        $r = $this->send($chat, '.');
-        if (!empty($r['result']['message_id'])) {
-            $this->delete($chat, $r['result']['message_id']);
-        }
-
+        $this->warpKey($key);
+        $this->send($chat, $key === '' ? 'warp+ key removed, wp restarted' : 'warp+ key applied, wp restarted');
+        sleep(5);
         $this->warp();
     }
 
 public function warpStatus()
     {
-        // Запрос идёт через сам туннель WARP до Cloudflare, и на ноде с потерями
-        // по пути TLS через туннель занимает от долей секунды до 9 с (замер на
-        // BG: TCP переотправляет потерянные пакеты с растущей паузой). Отсюда
-        // 10 с. Если wp не запущен, отказ приходит сразу — ждать приходится,
-        // только когда туннель медленный. --connect-timeout сюда не годится: в
-        // curl он ограничивает всю фазу соединения, включая SOCKS и TLS через
-        // туннель, — то есть ту же медленную часть.
-        $st = $this->ssh('curl -m 10 -x socks5://wp:1080 https://cloudflare.com/cdn-cgi/trace', 'sbx');
-        // Ответа может не быть вовсе (контейнер wp не поднят, нет сети) — тогда
-        // preg_match не заполнит $m, и это штатное "выключено", а не ошибка.
-        preg_match('~warp=(\w+)~', $st, $m);
+        // Проба идёт внутри wp: трафик оттуда уже заворачивается в туннель
+        // (policy routing от wg-quick), поэтому именно она отражает реальный
+        // выход. Раньше запрос шёл из sbx через socks5://wp:1080 — это
+        // зависело от второго контейнера, его DNS и живого sbx, хотя проверять
+        // нужно только wp.
+        //
+        // Если контейнер не запущен, ssh() ждал бы 5 с на недоступный порт —
+        // поэтому сначала дешёвая проверка состояния через docker API.
+        $state = $this->containerState('wp');
+        if (empty($state['running']) || ($state['health'] ?? null) === 'unhealthy') {
+            return 'off';
+        }
+        // curl в образе wp нет, есть busybox wget; IP-литерал — без DNS,
+        // чтобы проверка не зависела от resolver'а самого контейнера.
+        $st = $this->ssh('timeout 8 wget -q -O - -T 6 https://1.1.1.1/cdn-cgi/trace', 'wp');
+        preg_match('~warp=(\w+)~', (string) $st, $m);
         return trim($m[1] ?? '') ?: 'off';
     }
 
@@ -132,35 +79,119 @@ public function warpMenuStatus()
         ];
     }
 
+// Сторожевой таймер серверного WARP. Внутри контейнера уже есть супервизор
+// (start_wp.sh переподнимает туннель при потере выхода), но он не поможет,
+// если контейнер не запустился вовсе — например, Cloudflare API был недоступен
+// в момент старта, wgcf register упал, и контейнер вышел. Тогда WARP не
+// вернётся сам: restart: в compose намеренно закомментирован.
+//
+// Решение по состоянию контейнера (docker healthcheck сам раз в минуту делает
+// пробу выхода), а не по ssh-пробе: cron крутится каждые 10 с, и дёргать
+// туннель так часто нельзя. Всё состояние — в /config/warp_health.json:
+//   down — время, с которого контейнер не running;
+//   bad  — время, с которого он unhealthy.
+public function checkWarp()
+    {
+        // Вручную выключенный WARP (warpoff из старых бэкапов) не поднимаем.
+        if (!empty($this->getPacConf()['warpoff'])) {
+            return;
+        }
+        $id = $this->containerId('wp');
+        if (empty($id)) {
+            return;
+        }
+        $state = $this->containerState('wp');
+        $now  = time();
+        $file = '/config/warp_health.json';
+        $prev = json_decode(@file_get_contents($file) ?: '', true) ?: [];
+        $next = $prev;
+
+        if (empty($state['running'])) {
+            // Не поднимаем контейнер сами: `docker compose stop wp` — законный
+            // способ выключить WARP, и бот не должен с ним воевать. От падения
+            // контейнера защищает restart: on-failure в compose.
+            $next['down'] = (int) ($prev['down'] ?? $now);
+            unset($next['bad']);
+        } elseif (($state['health'] ?? null) === 'unhealthy') {
+            $next['bad'] = (int) ($prev['bad'] ?? $now);
+            unset($next['down']);
+            // Внутри контейнера туннель переподнимается сам (супервизор в
+            // start_wp.sh, раз в минуту с перебором эндпоинтов). Перезапуск
+            // контейнера — последняя мера на случай, если застряли wg-quick
+            // или microsocks: не раньше 15 минут непрерывной поломки и не
+            // чаще раза в час, чтобы не устраивать цикл рестартов намертво
+            // заблокированного WARP.
+            if ($now - $next['bad'] >= 900 && $now - (int) ($prev['restarted'] ?? 0) >= 3600) {
+                $this->restartContainer('wp');
+                $next['restarted'] = $now;
+                unset($next['bad']);
+                $this->slowLog('warp: wp unhealthy 15 минут — перезапускаю контейнер');
+            }
+        } else {
+            unset($next['down'], $next['bad']);
+        }
+
+        if ($next !== $prev) {
+            @file_put_contents($file, json_encode($next));
+        }
+    }
+
+// Ключ WARP+ для серверного туннеля. Меню WARP в боте убрано намеренно,
+// поэтому единственная точка входа — командная строка:
+//   docker compose exec -T php php console.php warpKey <ключ>
+//   make warp-key KEY=<ключ>
+// Пустой ключ снимает его из pac (сам аккаунт Cloudflare останется с прежним
+// ключом — см. start_wp.sh). Применяется при перезапуске wp.
+public function warpKey($key = '')
+    {
+        $key = trim((string) $key);
+        if ($key !== '' && !preg_match('~^[A-Za-z0-9+/=_-]{10,64}$~', $key)) {
+            return 'wrong key';
+        }
+        $this->updatePacConf(function ($c) use ($key) {
+            if ($key === '') {
+                unset($c['warp']);
+            } else {
+                $c['warp'] = $key;
+                // Ключ задают, чтобы WARP работал: снимаем legacy-флаг
+                // «выключено», иначе start_wp.sh не поднимет туннель.
+                unset($c['warpoff']);
+            }
+            return $c;
+        });
+        $this->restartContainer('wp');
+        return $key === '' ? 'warp+ key removed, wp restarted' : 'warp+ key applied, wp restarted';
+    }
+
+// Включение/выключение серверного WARP. Меню в боте убрано; сам тумблер
+// сохранён для совместимости со старыми бэкапами (warpoff) и вызывается из
+// service.php при автообновлении. Раньше здесь были вызовы warp-cli/warp-svc —
+// их нет в образе (там wgcf + wg-quick + microsocks), поэтому «выключение»
+// ничего не делало, кроме pkill несуществующего процесса.
 public function offWarp()
     {
-        $p    = $this->getPacConf();
+        $p  = $this->getPacConf();
+        $id = $this->containerId('wp');
+        if (empty($id)) {
+            return 'ok';
+        }
         if (!empty($this->selfupdate)) {
-            if (!empty($p['warpoff'])) {
-                $this->ssh('warp-cli --accept-tos registration delete 2>&1', 'wp');
-                $this->ssh('pkill warp-svc', 'wp');
+            // После обновления приводим состояние к сохранённому в pac:
+            // выключенный WARP не должен подняться сам.
+            if (!empty($p['warpoff']) && !empty($this->containerState('wp')['running'])) {
+                $this->dockerApi("/containers/$id/stop", 'POST');
             }
-        } elseif (!empty($p['warpoff'])) {
-            $this->ssh('warp-svc > /dev/null 2>&1 &', 'wp');
-            sleep(3);
-            if (empty($this->ssh('[ -f "/var/lib/cloudflare-warp/conf.json" ] && echo 1', 'wp'))) {
-                $this->send($this->input['chat'], 'Registration: ' . $this->ssh('warp-cli --accept-tos registration new 2>&1', 'wp'));
-                if (!empty($p['warp'])) {
-                    $this->send($this->input['chat'], 'License: ' . $this->ssh("warp-cli --accept-tos registration license {$p['warp']} 2>&1", 'wp'));
-                }
-            }
-            $this->send($this->input['chat'], 'Proxy mode: ' . $this->ssh('warp-cli --accept-tos mode proxy 2>&1', 'wp'));
-            $this->send($this->input['chat'], 'Connect: ' . $this->ssh('warp-cli --accept-tos connect 2>&1', 'wp'));
+            return 'ok';
+        }
+        if (!empty($p['warpoff'])) {
+            $this->dockerApi("/containers/$id/start", 'POST');
             unset($p['warpoff']);
         } else {
-            $this->send($this->input['chat'], 'Registration delete: ' . $this->ssh('warp-cli --accept-tos registration delete 2>&1', 'wp'));
-            $this->ssh('pkill warp-svc', 'wp');
+            $this->dockerApi("/containers/$id/stop", 'POST');
             $p['warpoff'] = 1;
         }
         $this->setPacConf($p);
-        if (empty($this->selfupdate)) {
-            $this->warp();
-        }
+        return 'ok';
     }
 
 public function warp()
@@ -172,7 +203,12 @@ public function warp()
         $c      = @file_get_contents('/etc/warp/wgcf-profile.conf') ?: '';
         $a      = @file_get_contents('/etc/warp/wgcf-account.toml') ?: '';
         $text[] = "Menu -> " . $this->i18n('warp');
-        $text[] = "status: <pre>" . $this->ssh('wgcf trace', 'wp') . '</pre>';
+        // wgcf trace не используем: Go-клиент может выбрать AAAA и зависнуть
+        // на мёртвом IPv6. Проба внутри wp — короткий таймаут и тот же путь,
+        // которым реально ходят клиенты.
+        $text[] = "status: <pre>" . ($this->warpStatus() === 'off'
+            ? 'off'
+            : trim($this->ssh('timeout 8 wget -q -O - -T 6 https://1.1.1.1/cdn-cgi/trace', 'wp'))) . '</pre>';
         $text[] = "key: <code>" . ($p['warp'] ?? '') . "</code>";
         $text[] = "<pre>$a</pre>";
         $text[] = "<pre>$c</pre>";
