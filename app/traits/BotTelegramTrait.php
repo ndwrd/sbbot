@@ -174,23 +174,40 @@ public function send($chat, $text, ?int $to = 0, $button = false, $reply = false
 
 public function splitText($text, $size = 4096)
     {
-        $tails = preg_split('~\n~', $text);
-        if (!empty($tails)) {
-            foreach ($tails as $v) {
-                $lines[] = [
-                    'length' => mb_strlen($v, 'utf-8'),
-                    'text'   => $v,
-                ];
-            }
-            $i = 0;
-            foreach ($lines as $v) {
-                $i += $v['length'];
-                $output[ceil($i / $size)] .= $v['text'] . "\n";
-            }
-            return array_values($output);
-        } else {
-            return [$text];
+        $text  = str_replace(["\r\n", "\r"], "\n", (string) $text);
+        $size  = max(1, (int) $size);
+        // \R с /u: без /u PCRE считает переводом строки байт 0x85 (NEL), а в
+        // UTF-8 это вторая половина «х» — строка рвалась посреди символа.
+        $lines = preg_split('~\R~u', $text);
+        if (!is_array($lines)) {
+            $lines = explode("\n", $text);
         }
+        $out   = [];
+        $buf   = '';
+        $flush = function () use (&$out, &$buf) {
+            if ($buf !== '') {
+                $out[] = $buf;
+                $buf   = '';
+            }
+        };
+        foreach ($lines as $line) {
+            // одна строка длиннее лимита: режем её саму, иначе кусок выйдет
+            // больше лимита и Telegram отклонит сообщение целиком
+            while (mb_strlen($line, 'UTF-8') > $size) {
+                $flush();
+                $out[] = mb_substr($line, 0, $size, 'UTF-8');
+                $line  = mb_substr($line, $size, null, 'UTF-8');
+            }
+            $add = ($buf === '' ? '' : "\n") . $line;
+            if ($buf !== '' && mb_strlen($buf . $add, 'UTF-8') > $size) {
+                $flush();
+                $buf = $line;
+            } else {
+                $buf .= $add;
+            }
+        }
+        $flush();
+        return $out ?: [$text];
     }
 
 public function sendDraft($chat, $draft_id, $text = '', $mode = 'HTML')
