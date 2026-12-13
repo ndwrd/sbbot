@@ -842,6 +842,9 @@ public function collectMenuStatus()
             'singbox' => (bool) $this->ssh('pgrep sing-box', 'sbx'),
             'mtproto' => $this->tgRunning() && (empty($pac['tgUserOff']) || (!empty($pac['tgWeb']) && $this->tgWebHost($pac) !== '')),
             'dnstt'   => !empty($this->getPacConf()['dnsttUsed']) && (bool) $this->ssh('pgrep dnstt-server', 'dnstt'),
+            // Метрики хоста снимаются здесь же, в cron: меню читает готовый
+            // файл и не тратит 200 мс на окно замера при каждом открытии.
+            'host'    => $this->getHostStats(),
         ] + $this->warpMenuStatus();
     }
 
@@ -913,6 +916,11 @@ public function menu($type = false, $arg = false, $return = false)
             $st     = $this->menuStatus();
             $cron   = $this->dontshowcron ? '' : $this->i18n($st['cron'] ? 'on' : 'off') . ' cron';
             $main[] = 'v' . getenv('VER') . " $branch" . ($update ? ' (have updates)' : '');
+            // Отдельный <code>-блок под версией: cpu/ram/disk с порогами 65/90.
+            // Пустой блок (нет /proc или данных) просто не выводится.
+            if (($metrics = $this->metricsBlock($st['host'] ?? [])) !== '') {
+                $main[] = "<code>$metrics</code>";
+            }
 
             if (!empty($conf['domain'])) {
                 $main[] = '';
@@ -1215,8 +1223,11 @@ public function getHostStats()
         // с хоста (docker-compose.yml), поэтому df тут отдаёт реальный раздел
         // хоста, а не overlay-fs контейнера.
         $sample = function () {
-            $line  = trim(strtok(file_get_contents('/proc/stat'), "\n"));
-            $parts = array_map('intval', preg_split('~\s+~', $line));
+            $stat = @file_get_contents('/proc/stat');
+            if ($stat === false) {
+                return [];
+            }
+            $parts = array_map('intval', preg_split('~\s+~', trim(strtok($stat, "\n"))));
             array_shift($parts);
             return $parts;
         };
@@ -1224,24 +1235,96 @@ public function getHostStats()
         usleep(200000);
         $b = $sample();
         $totalDelta = array_sum($b) - array_sum($a);
-        $idleDelta  = ($b[3] + ($b[4] ?? 0)) - ($a[3] + ($a[4] ?? 0));
+        $idleDelta  = (($b[3] ?? 0) + ($b[4] ?? 0)) - (($a[3] ?? 0) + ($a[4] ?? 0));
         $cpu        = $totalDelta > 0 ? round((1 - $idleDelta / $totalDelta) * 100, 1) : 0;
 
         $mem = [];
-        foreach (explode("\n", file_get_contents('/proc/meminfo')) as $line) {
+        foreach (explode("\n", (string) @file_get_contents('/proc/meminfo')) as $line) {
             if (preg_match('~^(\w+):\s+(\d+)~', $line, $m)) {
                 $mem[$m[1]] = (int) $m[2];
             }
         }
-        $memTotal     = $mem['MemTotal'] ?? 0;
+        $memTotalKb   = $mem['MemTotal'] ?? 0;
         $memAvailable = $mem['MemAvailable'] ?? ($mem['MemFree'] ?? 0);
-        $memPercent   = $memTotal > 0 ? round((1 - $memAvailable / $memTotal) * 100, 1) : 0;
+        $memPercent   = $memTotalKb > 0 ? round((1 - $memAvailable / $memTotalKb) * 100, 1) : 0;
+        // meminfo отдаёт kB; в меню показываем байты через sizePair.
+        $memTotal = $memTotalKb * 1024;
+        $memUsed  = max(0, $memTotalKb - $memAvailable) * 1024;
 
         $diskTotal   = @disk_total_space('/app') ?: 0;
         $diskFree    = @disk_free_space('/app') ?: 0;
         $diskPercent = $diskTotal > 0 ? round((1 - $diskFree / $diskTotal) * 100, 1) : 0;
 
-        return ['cpu' => $cpu, 'mem' => $memPercent, 'disk' => $diskPercent];
+        $loadRaw = trim((string) @file_get_contents('/proc/loadavg'));
+        $load    = $loadRaw !== '' ? (float) str_replace(',', '.', explode(' ', $loadRaw)[0]) : 0;
+
+        return [
+            'cpu'       => $cpu,
+            'mem'       => $memPercent,
+            'disk'      => $diskPercent,
+            'memUsed'   => $memUsed,
+            'memTotal'  => $memTotal,
+            'diskUsed'  => max(0, $diskTotal - $diskFree),
+            'diskFree'  => $diskFree,
+            'diskTotal' => $diskTotal,
+            'load'      => $load,
+        ];
+    }
+
+// Пара «занято/всего» в одной единице: единицу задаёт total, иначе 0.8/1.0GB
+// превращалось бы в 819.2MB/1GB.
+public function sizePair(float $used, float $total): string
+    {
+        $units = ['B', 'KB', 'MB', 'GB', 'TB'];
+        $i     = 0;
+        while ($total >= 1024 && $i < count($units) - 1) {
+            $used  /= 1024;
+            $total /= 1024;
+            $i++;
+        }
+        $format = fn($v) => $i > 1 ? number_format($v, 1, '.', '') : (string) (int) round($v);
+        return $format($used) . '/' . $format($total) . $units[$i];
+    }
+
+// Иконка по порогам меню: 🟢 < 65%, 🟡 65–90%, 🔴 > 90%. Сравниваем тот же
+// целый процент, который печатается в блоке, иначе «90» мог бы стать красным
+// из-за десятых.
+public function metricIcon(float $percent): string
+    {
+        $p = (int) round($percent);
+        if ($p > 90) {
+            return $this->i18n('off');
+        }
+        return $p >= 65 ? $this->i18n('warn') : $this->i18n('on');
+    }
+
+// Блок метрик главного меню. Значения приходят готовыми из menu_status.json
+// (collectMenuStatus -> getHostStats), поэтому при открытии меню замеров нет.
+public function metricsBlock(array $host): string
+    {
+        if (empty($host['memTotal']) && empty($host['diskTotal'])) {
+            return '';
+        }
+        $pct  = fn($v) => (int) round((float) $v) . '%';
+        $text = $this->alignColumns([
+            [
+                $this->metricIcon((float) ($host['cpu'] ?? 0)) . ' cpu',
+                $this->metricIcon((float) ($host['mem'] ?? 0)) . ' ram',
+                $this->metricIcon((float) ($host['disk'] ?? 0)) . ' disk',
+            ],
+            [
+                $pct($host['cpu'] ?? 0),
+                $pct($host['mem'] ?? 0),
+                $pct($host['disk'] ?? 0),
+            ],
+            [
+                'load ' . ($host['load'] ?? 0),
+                $this->sizePair((float) ($host['memUsed'] ?? 0), (float) ($host['memTotal'] ?? 0)),
+                $this->sizePair((float) ($host['diskUsed'] ?? 0), (float) ($host['diskTotal'] ?? 0)),
+            ],
+        ]);
+        // хвостовые пробелы выравнивания в <code> не нужны
+        return implode("\n", array_map('rtrim', explode("\n", $text)));
     }
 
 public function formatUptime($seconds)
