@@ -1649,21 +1649,67 @@ public function slowUpdate(array $v, $started)
         ));
     }
 
+// offset для старта поллинга = последний update_id + 1. Бэклог, нажатый пока
+// бот лежал, не проигрывается: каждое нажатие может дёргать docker exec или
+// пересоздание контейнера, и новые апдейты ждали бы в очереди. Пустая очередь
+// или недоступный API → -1: отдаём всё новое, что придёт.
+protected function pollStartOffset()
+    {
+        $r    = $this->request('getUpdates', ['offset' => -1, 'limit' => 1, 'timeout' => 0]);
+        $last = 0;
+        foreach ((array) ($r['result'] ?? []) as $v) {
+            $last = max($last, (int) ($v['update_id'] ?? 0));
+        }
+        return $last > 0 ? $last + 1 : -1;
+    }
+
 public function polling()
     {
-        $offset = -1;
+        // Процесс поллинга считается живым сразу: healthcheck php смотрит на
+        // /start. Иначе при недоступном API (нет сети/DNS до Telegram) файла
+        // нет никогда, php навсегда unhealthy, и зависящий от него ng не
+        // поднимается вообще.
+        file_put_contents('/start', 1);
+        $offset  = $this->pollStartOffset();
+        $delay   = 0;
+        $lastErr = '';
         while (true) {
+            if ($delay > 0) {
+                sleep($delay);
+            }
             $r = $this->request('getUpdates', [
                 'offset'  => $offset,
                 'limit'   => 3,
                 'timeout' => 5,
             ]);
             $received = microtime(true);
-            if (!empty($r['description'])) {
-                error_log('getUpdates error: ' . $r['description']);
-                sleep(3);
+            if ($r === null) {
+                // сеть/таймаут: не долбим API каждые 3 секунды
+                $delay = min(30, max(3, $delay * 2));
                 continue;
             }
+            $err = (string) ($r['description'] ?? '');
+            if ($err !== '') {
+                $delay = 3;
+                // 409 = висит вебхук или getUpdates уже держит другой процесс
+                // (второй поллер). Снимаем вебхук сами — иначе бот молча спит
+                // в этом цикле вечно.
+                if (stripos($err, 'Conflict') !== false || stripos($err, 'terminated by other getUpdates') !== false) {
+                    $this->request('deleteWebhook', []);
+                    $delay = 1;
+                } elseif (stripos($err, 'Unauthorized') !== false || stripos($err, 'Not Found') !== false) {
+                    // неверный/отозванный токен: частые запросы бессмысленны,
+                    // только шум в логах
+                    $delay = 60;
+                }
+                if ($lastErr !== $err) {
+                    $lastErr = $err;
+                    error_log('getUpdates: ' . $err);
+                }
+                continue;
+            }
+            $lastErr = '';
+            $delay   = 0;
             file_put_contents('/start', 1);
             if (!empty($r['result'])) {
                 foreach ($r['result'] as $v) {
