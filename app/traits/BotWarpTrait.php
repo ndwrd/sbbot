@@ -33,12 +33,12 @@ public function addWarpPlus($key)
             return empty($out); // true = success (no output = exit 0)
         };
 
-        if (!$step('stopping warp', 'wg-quick down /etc/warp/wgcf-profile.conf 2>/dev/null || true', 'wp')) {
+        if (!$step('stopping warp', 'wg-quick down /etc/warp/wgcf-profile.conf 2>/dev/null || wg-quick down /etc/warp/wgcf-profile-v4.conf 2>/dev/null || true', 'wp')) {
             $this->send($chat, $log);
             return;
         }
 
-        if (!$step('removing old profile', 'rm -f /etc/warp/wgcf-profile.conf /etc/warp/wgcf-account.toml', 'wp')) {
+        if (!$step('removing old profile', 'rm -f /etc/warp/wgcf-profile.conf /etc/warp/wgcf-profile-v4.conf /etc/warp/wgcf-account.toml', 'wp')) {
             $this->send($chat, $log);
             return;
         }
@@ -67,10 +67,19 @@ public function addWarpPlus($key)
             $this->send($chat, $log);
             return;
         }
-        $this->ssh("sed -i '/^Address.*:/d' /etc/warp/wgcf-profile.conf", 'wp');
-        $this->ssh("sed -i '/^AllowedIPs.*::/d' /etc/warp/wgcf-profile.conf", 'wp');
+        // wg-quick в контейнере не может управлять /etc/resolv.conf (его
+        // монтирует Docker): resolvconf падает, и wg-quick откатывает
+        // интерфейс. Поэтому DNS из профиля убираем.
+        $this->ssh("sed -i '/^DNS.*=/d' /etc/warp/wgcf-profile.conf", 'wp');
+        // WARP работаем только по IPv4; профиль без IPv6 собираем отдельно,
+        // чтобы основной профиль на томе оставался как сгенерировал wgcf.
+        $this->ssh("(umask 077; grep -v -e '^Address[[:space:]]*=.*:' -e '^AllowedIPs[[:space:]]*=.*::' /etc/warp/wgcf-profile.conf > /etc/warp/wgcf-profile-v4.conf)", 'wp');
 
-        $started = $step('starting warp', 'out=$(wg-quick up /etc/warp/wgcf-profile.conf 2>&1 | grep -v "skip sysctl"); ec=${PIPESTATUS[0]}; [ "$ec" -ne 0 ] && printf "%s" "$out"; exit $ec', 'wp');
+        // if ! out=$(...) вместо ${PIPESTATUS[0]}: root shell в контейнере wp —
+        // /bin/sh (busybox ash), PIPESTATUS там нет. На успехе команда ничего не
+        // печатает ($step считает пустой вывод успехом), на ошибке — печатает
+        // вывод и выходит с кодом 1.
+        $started = $step('starting warp', 'if ! out=$(wg-quick up /etc/warp/wgcf-profile-v4.conf 2>&1); then printf "%s\n" "${out:-wg-quick up failed}"; exit 1; fi', 'wp');
 
         if (!$started) {
             $this->send($chat, $log);
