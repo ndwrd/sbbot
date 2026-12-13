@@ -31,10 +31,27 @@ public function input($data = false)
         ];
         $this->auth();
         if ($this->admin) {
+            // Язык и лимит строк на страницу перечитываем на каждом апдейте, а
+            // не только в конструкторе: в long-polling (init.php -> polling())
+            // объект Bot живёт сутками, и значение из конструктора «залипало» —
+            // смена pagination применялась лишь после рестарта контейнера.
+            $pac            = $this->getPacConf();
+            $this->language = ($pac['language'] ?? null) ?: 'en';
+            $this->limit    = $this->paginateLimit($pac);
             $this->session();
             $this->action();
         }
         $this->callbackCheck();
+    }
+
+// Лимит строк на страницу (Settings -> pagination). Верхняя граница — предел
+// самого Telegram: в клавиатуре не больше 100 кнопок, а на строку списка уходит
+// 1-3 кнопки плюс пагинация и «назад». 25 — как в vpnbot: при 3 кнопках на
+// строку (rulesset list) это 82 кнопки, с запасом до лимита.
+public function paginateLimit(?array $pac = null)
+    {
+        $pac = $pac ?? $this->getPacConf();
+        return max(1, min(25, (int) ($pac['limitpage'] ?? 0) ?: 10));
     }
 
 public function auth()
@@ -760,9 +777,13 @@ public function enterPage()
     }
 
 public function setPage($text) {
+        // Применяем сразу: меню настроек рисуется после записи, а лимит хранится
+        // в объекте Bot, который перечитывается на каждом апдейте (см. input()).
+        $limit = max(1, min(25, (int) $text ?: 10));
         $c = $this->getPacConf();
-        $c['limitpage'] = (int) $text;
+        $c['limitpage'] = $limit;
         $this->setPacConf($c);
+        $this->limit = $limit;
         $this->menu('config');
     }
 

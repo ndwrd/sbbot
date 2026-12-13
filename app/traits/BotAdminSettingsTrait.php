@@ -371,7 +371,7 @@ public function importFile($file = false)
             $out[] = "end import";
             $this->update($this->input['chat'], $this->input['message_id'], implode("\n", $out));
             $this->language = ($this->getPacConf()['language'] ?? null) ?: 'en';
-            $this->limit    = ($this->getPacConf()['limitpage'] ?? null) ?: 10;
+            $this->limit    = $this->paginateLimit();
             if (empty($file)) {
                 sleep(3);
                 $this->menu();
