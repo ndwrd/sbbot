@@ -2029,7 +2029,9 @@ public function nodeLogs($id)
             }
             $data[] = [
                 [
-                    'text'          => "$size $name",
+                    // wc -c отдаёт байты; в списке показываем те же KB/MB/GB,
+                    // что и у логов Бота (logs()), а не сырое число.
+                    'text'          => $this->getBytes((int) $size) . " $name",
                     'callback_data' => "/nodeGetLog $id $k",
                 ],
                 [

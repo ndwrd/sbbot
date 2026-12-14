@@ -1195,7 +1195,11 @@ public function logs()
         $p = $this->getPacConf();
         foreach (scandir('/logs/') as $k => $v) {
             if (!preg_match('~^\.~', $v)) {
-                $size   = filesize("/logs/$v");
+                // Вес — в KB/MB/GB (getBytes(), как в трафике), а не сырыми
+                // байтами: список читают с телефона, и "10485760" там ничего
+                // не говорит. @ — файл могли удалить между scandir() и
+                // filesize(); тогда честный 0 B вместо warning.
+                $size   = $this->getBytes((int) @filesize("/logs/$v"));
                 $data[] = [
                     [
                         'text'          => "$size $v",
