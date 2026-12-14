@@ -2,42 +2,6 @@
 
 trait BotWarpTrait
 {
-public function warpPlus()
-    {
-        $r = $this->send(
-            $this->input['chat'],
-            "@{$this->input['username']} enter key",
-            $this->input['message_id'],
-            reply: 'enter key',
-        );
-        $_SESSION['reply'][$r['result']['message_id']] = [
-            'start_message'  => $this->input['message_id'],
-            'start_callback' => $this->input['callback_id'],
-            'callback'       => 'addWarpPlus',
-            'args'           => [],
-        ];
-    }
-
-public function addWarpPlus($key)
-    {
-        // Меню WARP из бота убрано, но старые сообщения с кнопкой «set key»
-        // могут остаться в чате — поэтому вход сохранён. Всю работу с профилем
-        // теперь делает start_wp.sh при перезапуске контейнера (единый путь
-        // для консоли и старых кнопок), здесь только запись ключа и рестарт.
-        $chat = $this->input['chat'];
-        $key  = trim((string) $key);
-        if ($key !== '' && !preg_match('~^[A-Za-z0-9+/=_-]{10,64}$~', $key)) {
-            $this->send($chat, 'wrong key');
-            sleep(2);
-            $this->warp();
-            return;
-        }
-        $this->warpKey($key);
-        $this->send($chat, $key === '' ? 'warp+ key removed, wp restarted' : 'warp+ key applied, wp restarted');
-        sleep(5);
-        $this->warp();
-    }
-
 public function warpStatus()
     {
         // Проба идёт внутри wp: трафик оттуда уже заворачивается в туннель
@@ -194,40 +158,61 @@ public function offWarp()
         return 'ok';
     }
 
+// Диагностический экран WARP. Меню в боте убрано, роуты /warp, /warpPlus и
+// /offWarp тоже удалены (старые кнопки в переписке больше ничего не вызывают),
+// но метод остаётся доступен из console.php — поэтому он не показывает
+// секретов: приватный ключ из wgcf-profile.conf, device_id/access_token из
+// wgcf-account.toml и license WARP+ в чат не попадают. Раньше здесь печатались
+// оба файла целиком и ключ — одно нажатие старой кнопки отдавало всё это в
+// Telegram.
 public function warp()
     {
         $p      = $this->getPacConf();
-        // Файлы появляются только после регистрации WARP (том warp: в
-        // docker-compose), а меню открывается и до неё — тогда тут было по два
-        // "Failed to open stream" на каждый заход.
-        $c      = @file_get_contents('/etc/warp/wgcf-profile.conf') ?: '';
-        $a      = @file_get_contents('/etc/warp/wgcf-account.toml') ?: '';
+        $status = $this->warpStatus();
         $text[] = "Menu -> " . $this->i18n('warp');
-        // wgcf trace не используем: Go-клиент может выбрать AAAA и зависнуть
-        // на мёртвом IPv6. Проба внутри wp — короткий таймаут и тот же путь,
-        // которым реально ходят клиенты.
-        $text[] = "status: <pre>" . ($this->warpStatus() === 'off'
-            ? 'off'
-            : trim($this->ssh('timeout 8 wget -q -O - -T 6 https://1.1.1.1/cdn-cgi/trace', 'wp'))) . '</pre>';
-        $text[] = "key: <code>" . ($p['warp'] ?? '') . "</code>";
-        $text[] = "<pre>$a</pre>";
-        $text[] = "<pre>$c</pre>";
-        $data[] = [
-            [
-                'text'          => $this->i18n('set key'),
-                'callback_data' => "/warpPlus",
-            ],
-        ];
+        $text[] = "status: <code>" . ($status === 'off' ? 'off' : $status) . "</code>";
+        if (!empty($p['warpoff'])) {
+            $text[] = "warpoff: <code>on</code>";
+        }
+        // Endpoint — публичный адрес Cloudflare, не секрет; по нему видно, на
+        // какой из запасных серверов сел туннель. Из профиля берём ТОЛЬКО эту
+        // строку: остальное (PrivateKey) в вывод не попадает.
+        $profile = @file_get_contents('/etc/warp/wgcf-profile-v4.conf')
+            ?: (@file_get_contents('/etc/warp/wgcf-profile.conf') ?: '');
+        if (preg_match('~^Endpoint\s*=\s*(\S+)~m', $profile, $m)) {
+            $text[] = "endpoint: <code>{$m[1]}</code>";
+        }
+        // Возраст handshake: при живом статусе видно, что туннель реально
+        // обновляется, а не просто «microsocks слушает».
+        $last = 0;
+        foreach (preg_split('~\R~', trim($this->ssh('wg show all latest-handshakes 2>/dev/null', 'wp'))) ?: [] as $line) {
+            $parts = preg_split('~\s+~', trim($line)) ?: [];
+            $last  = max($last, (int) ($parts[2] ?? 0));
+        }
+        if ($last > 0) {
+            $text[] = "handshake: <code>" . (time() - $last) . "s ago</code>";
+        }
+        // License — только факт наличия и последние 4 символа: этого хватает,
+        // чтобы отличить «ключ есть» от «ключа нет», и бесполезно для чужого.
+        $key    = trim((string) ($p['warp'] ?? ''));
+        $text[] = "key: <code>" . ($key === '' ? 'not set' : 'set (…' . substr($key, -4) . ')') . "</code>";
         $data[] = [
             [
                 'text'          => $this->i18n('back'),
                 'callback_data' => "/menu",
             ],
         ];
+        $text = implode("\n", $text ?: ['...']);
+        // console.php зовёт метод без чата: печатаем в stdout, а не шлём в
+        // Telegram с chat_id = null. Чат-варианта у экрана больше нет — роут
+        // удалён, — так что это единственный способ им воспользоваться.
+        if (empty($this->input['chat'])) {
+            return $text;
+        }
         $this->update(
             $this->input['chat'],
             $this->input['message_id'],
-            implode("\n", $text ?: ['...']),
+            $text,
             $data ?: false,
         );
     }

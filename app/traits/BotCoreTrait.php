@@ -247,9 +247,6 @@ public function action()
             case preg_match('~^/ports$~', $this->input['callback'], $m):
                 $this->ports();
                 break;
-            case preg_match('~^/offWarp$~', $this->input['callback'], $m):
-                $this->offWarp();
-                break;
             case preg_match('~^/id$~', $this->input['message'], $m):
                 $this->send($this->input['chat'], "your id: {$this->input['from']}\nchat id: {$this->input['chat']}", $this->input['message_id']);
                 break;
@@ -409,12 +406,6 @@ public function action()
                 break;
             case preg_match('~^/domain$~', $this->input['callback'], $m):
                 $this->domain();
-                break;
-            case preg_match('~^/warp$~', $this->input['callback'], $m):
-                $this->warp();
-                break;
-            case preg_match('~^/warpPlus$~', $this->input['callback'], $m):
-                $this->warpPlus();
                 break;
             case preg_match('~^/singbox$~', $this->input['callback'], $m):
                 $this->singbox();
