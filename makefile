@@ -67,8 +67,12 @@ restore-check: # проверка файла бэкапа без восстан�
 	docker compose exec -T php php restore.php --check < "$(or $(FILE),backup.json)"
 mtproto:
 	docker compose exec php php mtproto.php
-warp: # состояние серверного WARP (on/plus/off)
-	docker compose exec -T php php console.php warpStatus
+warp: # полная диагностика серверного WARP: статус, endpoint, handshake, маска ключа
+	docker compose exec -T php php console.php warp
+warp-on: # включить серверный WARP (снимает warpoff и поднимает wp)
+	docker compose exec -T php php console.php warpOn
+warp-off: # выключить серверный WARP (warpoff переживает make r)
+	docker compose exec -T php php console.php warpOff
 warp-key: # ключ WARP+ для серверного туннеля: make warp-key KEY=xxx (пусто — снять)
 	docker compose exec -T php php console.php warpKey "$(KEY)"
 cron: # установка задачи в cron для автозапуска при перезагрузке

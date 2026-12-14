@@ -127,35 +127,38 @@ public function warpKey($key = '')
         return $key === '' ? 'warp+ key removed, wp restarted' : 'warp+ key applied, wp restarted';
     }
 
-// Включение/выключение серверного WARP. Меню в боте убрано; сам тумблер
-// сохранён для совместимости со старыми бэкапами (warpoff) и вызывается из
-// service.php при автообновлении. Раньше здесь были вызовы warp-cli/warp-svc —
-// их нет в образе (там wgcf + wg-quick + microsocks), поэтому «выключение»
-// ничего не делало, кроме pkill несуществующего процесса.
-public function offWarp()
+// Включение и выключение серверного WARP — `make warp-on` / `make warp-off`.
+// В отличие от прежнего offWarp() (тумблер для убранной из бота кнопки),
+// состояние задаётся явно: повторный вызов не переключает обратно. Выключение
+// живёт в pac['warpoff']: start_wp.sh читает флаг при каждом старте контейнера,
+// поэтому `make r` и пересоздание контейнера его не сбрасывают (в отличие от
+// простого `docker compose stop wp`).
+public function warpOn()
     {
-        $p  = $this->getPacConf();
-        $id = $this->containerId('wp');
-        if (empty($id)) {
-            return 'ok';
-        }
-        if (!empty($this->selfupdate)) {
-            // После обновления приводим состояние к сохранённому в pac:
-            // выключенный WARP не должен подняться сам.
-            if (!empty($p['warpoff']) && !empty($this->containerState('wp')['running'])) {
-                $this->dockerApi("/containers/$id/stop", 'POST');
-            }
-            return 'ok';
-        }
-        if (!empty($p['warpoff'])) {
-            $this->dockerApi("/containers/$id/start", 'POST');
+        $p = $this->getPacConf();
+        if (isset($p['warpoff'])) {
             unset($p['warpoff']);
-        } else {
-            $this->dockerApi("/containers/$id/stop", 'POST');
-            $p['warpoff'] = 1;
+            $this->setPacConf($p);
         }
-        $this->setPacConf($p);
-        return 'ok';
+        $id = $this->containerId('wp');
+        if (!empty($id) && empty($this->containerState('wp')['running'])) {
+            $this->dockerApi("/containers/$id/start", 'POST');
+        }
+        return 'warp on';
+    }
+
+public function warpOff()
+    {
+        $p = $this->getPacConf();
+        if (empty($p['warpoff'])) {
+            $p['warpoff'] = 1;
+            $this->setPacConf($p);
+        }
+        $id = $this->containerId('wp');
+        if (!empty($id) && !empty($this->containerState('wp')['running'])) {
+            $this->dockerApi("/containers/$id/stop", 'POST');
+        }
+        return 'warp off';
     }
 
 // Диагностический экран WARP. Меню в боте убрано, роуты /warp, /warpPlus и

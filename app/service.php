@@ -14,8 +14,11 @@ $bot = new Bot($c['key'], $i);
 
 $bot->selfUpdate();
 $bot->restartTG();
-if (!empty($bot->selfupdate)) {
-    $bot->offWarp();
+// После обновления приводим контейнер к сохранённому в pac состоянию:
+// выключенный WARP (warpoff) не должен подниматься сам. Раньше это делал
+// offWarp() с веткой «тумблера» для убранной кнопки — теперь только warpOff().
+if (!empty($bot->selfupdate) && !empty($bot->getPacConf()['warpoff'])) {
+    $bot->warpOff();
 }
 $bot->dontshowcron = 1;
 $bot->sslip();
