@@ -28,6 +28,12 @@
 /config/deny
 /config/singbox.stats
 /config/sing-box/
+# Аккаунт и профиль WARP (wgcf): приватный ключ, device_id, access_token.
+# Каталог создаёт make start, наполняет сам бот при регистрации. Игнор нужен
+# не только ради секретов: git clean -fd не трогает игнорируемые файлы, и
+# без этой строки make reset снёс бы аккаунт, а перерегистрация упирается в
+# rate-limit Cloudflare.
+/config/warp/
 /config/teleproxy/
 /config/telemt/
 /config/apps_cache.json

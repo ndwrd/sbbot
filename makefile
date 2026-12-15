@@ -15,6 +15,9 @@ preup:
 start: # запуск контейнеров
 	touch ./override.env ./docker-compose.override.yml ./config/location.conf ./config/override.conf ./config/deny ./config/pac.json
 	mkdir -p ./config/sing-box && [ -f ./config/sing-box/config.json ] || cp ./config/sing-server.json ./config/sing-box/config.json
+	# Каталог аккаунта WARP — на хосте, не в docker-томе: профиль должен
+	# переживать make r/reset/dv. В .gitignore, иначе git clean -fd снёс бы.
+	mkdir -p ./config/warp && chmod 700 ./config/warp
 	[ -f ./config/nginx.conf ] || cp ./config/nginx_default.conf ./config/nginx.conf
 	[ -f ./config/upstream.conf ] || cp ./config/upstream_default.conf ./config/upstream.conf
 	IP=$(IP) VER=$(VER) docker compose --env-file ./.env --env-file ./override.env up -d --force-recreate
@@ -35,8 +38,6 @@ ng: # консоль сервиса
 	docker compose exec ng /bin/sh
 up: # консоль сервиса
 	docker compose exec up /bin/sh
-wp: # консоль сервиса
-	docker compose exec wp /bin/sh
 tg: # логи MTProto (в образе Telemt нет shell)
 	docker compose logs --tail 100 -f tg
 dnstt: # консоль сервиса
@@ -60,7 +61,6 @@ reset:
 	make d
 	git reset --hard
 	git clean -fd
-	-docker volume rm sbbot_warp
 	make u
 backup:
 	docker compose exec php php backup.php > backup.json
@@ -72,14 +72,13 @@ restore-check: # проверка файла бэкапа без восстан�
 	docker compose exec -T php php restore.php --check < "$(or $(FILE),backup.json)"
 mtproto:
 	docker compose exec php php mtproto.php
-warp: # полная диагностика серверного WARP: статус, endpoint, handshake, маска ключа
+warp: # диагностика серверного WARP: проба через warp-probe, endpoint, регистрация
 	docker compose exec -T php php console.php warp
-warp-on: # включить серверный WARP (снимает warpoff и поднимает wp)
-	docker compose exec -T php php console.php warpOn
-warp-off: # выключить серверный WARP (warpoff переживает make r)
-	docker compose exec -T php php console.php warpOff
 warp-key: # ключ WARP+ для серверного туннеля: make warp-key KEY=xxx (пусто — снять)
 	docker compose exec -T php php console.php warpKey "$(KEY)"
+warp-reset: # удалить аккаунт WARP и зарегистрироваться заново (единственный путь)
+	rm -rf ./config/warp
+	docker compose exec -T php php console.php warpReset
 cron: # установка задачи в cron для автозапуска при перезагрузке
 	@(crontab -l 2>/dev/null | grep -v "cd /root/sbbot && make r"; echo "@reboot until docker info >/dev/null 2>&1; do sleep 2; done; cd /root/sbbot && make r") | crontab -
 uncron: # удаление задачи из cron

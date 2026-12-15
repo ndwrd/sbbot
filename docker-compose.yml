@@ -30,8 +30,6 @@ networks:
             config:
                 - subnet: 10.10.1.0/24
                 - subnet: fd00:10:10:1::/64
-volumes:
-    warp:
 
 services:
     up:
@@ -144,7 +142,6 @@ services:
             - ./.git:/.git
             - ./docker-compose.override.yml:/docker/compose
             - /var/run/docker.sock:/var/run/docker.sock:ro
-            - warp:/etc/warp
         environment:
             IP: ${IP}
             VER: ${VER}
@@ -163,6 +160,10 @@ services:
         networks:
             default:
                 ipv4_address: 10.10.0.7
+            # internal нужен только чтобы ходить в warp-probe (10.10.1.19:1081)
+            # и в sbx для статистики: наружу этот порт не публикуется.
+            internal:
+                ipv4_address: 10.10.1.7
         extra_hosts:
             - "host.docker.internal:host-gateway"
         logging: *default-logging
@@ -304,58 +305,6 @@ services:
                 ipv4_address: 10.10.1.19
         logging: *default-logging
         ulimits: *default-ulimits
-    wp:
-        image: ghcr.io/ndwrd/sbbot/wg:latest
-        build:
-            dockerfile: dockerfile/wireguard.dockerfile
-            args:
-                image: ${IMAGE}
-        cap_add:
-            - NET_ADMIN
-        sysctls:
-            - net.ipv4.conf.all.src_valid_mark=1
-        devices:
-            - /dev/net/tun:/dev/net/tun
-        volumes:
-            - ./config/.profile:/root/.ashrc:ro
-            - ./ssh:/ssh
-            - ./config/sshd_config:/etc/ssh/sshd_config
-            - ./config:/config
-            - ./scripts/start_wp.sh:/start_wp.sh
-            - warp:/etc/warp
-        hostname: warp
-        container_name: wp
-        labels: *sbbot-labels
-        command: ["/bin/sh", "/start_wp.sh"]
-        depends_on:
-            php:
-                condition: service_healthy
-        env_file:
-            - path: ./.env
-              required: true # default
-            - path: ./override.env
-              required: false
-        stop_grace_period: 1s
-        # Если контейнер упал (не ручной stop/down — на них политика не действует),
-        # поднимаем его обратно: WARP нужен серверному выходу.
-        restart: on-failure
-        working_dir: /etc/warp
-        networks:
-            default:
-                ipv4_address: 10.10.0.13
-        logging: *default-logging
-        ulimits: *default-ulimits
-        # Проверка самого выхода через WARP, а не только живости процесса:
-        # microsocks может слушать и при мёртвом туннеле, а маршрут при этом
-        # уводит трафик в никуда. WARP=off в trace значит, что запрос ушёл
-        # напрямую — тоже unhealthy.
-        healthcheck:
-            test: ["CMD", "/bin/sh", "-c", "pgrep -x microsocks >/dev/null && wget -q -O - -T 5 https://1.1.1.1/cdn-cgi/trace | grep -Eq 'warp=(on|plus)'"]
-            interval: 60s
-            timeout: 10s
-            retries: 3
-            # регистрация аккаунта и поднятие туннеля при первом старте
-            start_period: 90s
     dnstt:
         image: ghcr.io/ndwrd/sbbot/dnstt:latest
         build:

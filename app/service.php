@@ -14,11 +14,12 @@ $bot = new Bot($c['key'], $i);
 
 $bot->selfUpdate();
 $bot->restartTG();
-// После обновления приводим контейнер к сохранённому в pac состоянию:
-// выключенный WARP (warpoff) не должен подниматься сам. Раньше это делал
-// offWarp() с веткой «тумблера» для убранной кнопки — теперь только warpOff().
-if (!empty($bot->selfupdate) && !empty($bot->getPacConf()['warpoff'])) {
-    $bot->warpOff();
+// Регистрация аккаунта WARP при первом старте (и перегенерация профиля, если
+// его нет). Штатный старт с готовым профилем не делает ни одного запроса к
+// Cloudflare; неудачная попытка откладывается по журналу, поэтому здесь
+// достаточно одного вызова, а не цикла.
+if (!is_file('/config/warp/wgcf-profile-v4.conf')) {
+    $bot->warpEnsureProfile();
 }
 $bot->dontshowcron = 1;
 $bot->sslip();

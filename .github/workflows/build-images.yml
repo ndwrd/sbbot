@@ -35,9 +35,6 @@ jobs:
           - name: php
             dockerfile: dockerfile/php.dockerfile
             base_image: true
-          - name: wg
-            dockerfile: dockerfile/wireguard.dockerfile
-            base_image: true
           - name: dnstt
             dockerfile: dockerfile/dnstt.dockerfile
             base_image: true

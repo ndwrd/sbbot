@@ -249,18 +249,29 @@ public function buildSingboxConfig($pac)
 
         // log/dns — чистая статика из /config/sing-server.json, правится руками прямо
         // в файле. outbounds/route тоже читаются оттуда как база (чтобы админ мог
-        // руками добавить что-то своё), но дальше в них домонтируются
-        // pac['singboxOutbounds']/['singboxRoutingRules'] — их считает
-        // buildWarpBlockOutboundsRules() (для main — из singboxUpdateRules(),
-        // для ноды — из applyUsers(), куда main теперь пушит blocklist/warplist
-        // вместе со списком клиентов). block — не outbound, а action:"reject"
-        // прямо на правиле (в sing-box отдельного block-outbound'а по смыслу
-        // нет); warp — настоящий socks-outbound на microsocks внутри wp. Тег
-        // "warp" и правила с action:"reject" всегда вычищаются перед вставкой
-        // свежих, иначе при каждом restartSingbox() файл читает сам себя и
-        // они задваивались бы.
+        // руками добавить что-то своё).
         $sing = json_decode(file_get_contents('/config/sing-server.json'), true) ?: [];
-        $sing['inbounds']     = $inbounds;
+        $sing['inbounds'] = $inbounds;
+        // block/warp и endpoint считаются ЗДЕСЬ, а не берутся из pac: правила
+        // ссылаются на тег "warp", и если сохранённые singboxRoutingRules
+        // устарели (профиль появился/исчез после их записи), получился бы
+        // конфиг со ссылкой на несуществующий endpoint — sing-box отверг бы
+        // его целиком. Пересчёт на месте исключает такое расхождение.
+        $built = $this->buildWarpBlockOutboundsRules($pac);
+        // Служебный inbound для проверки WARP: бот подключается к нему из php
+        // по internal-сети, отсюда правило ниже гонит его трафик в endpoint.
+        // Только 10.10.1.19 — sbx на internal, наружу порт не публикуется.
+        // Нужен лишь когда endpoint есть: без него правило из probe ссылалось
+        // бы на несуществующий outbound.
+        $hasWarp = !empty($built['endpoints']);
+        if ($hasWarp) {
+            $sing['inbounds'][] = [
+                'type'        => 'socks',
+                'tag'         => 'warp-probe',
+                'listen'      => '10.10.1.19',
+                'listen_port' => 1081,
+            ];
+        }
         $sing['experimental'] = [
             'v2ray_api' => [
                 'listen' => '127.0.0.1:8080',
@@ -276,8 +287,27 @@ public function buildSingboxConfig($pac)
         $baseOutbounds = array_values(array_filter($sing['outbounds'] ?? [], fn($o) => ($o['tag'] ?? null) !== 'warp'));
         $sing['outbounds'] = array_merge($baseOutbounds, $pac['singboxOutbounds'] ?? []);
 
-        $baseRules = array_values(array_filter($sing['route']['rules'] ?? [], fn($r) => ($r['outbound'] ?? null) !== 'warp' && ($r['action'] ?? null) !== 'reject'));
-        $sing['route']['rules'] = array_merge($pac['singboxRoutingRules'] ?? [], $baseRules);
+        // Endpoint'ы — из свежего расчёта (см. $built выше), старые записи
+        // всегда вычищаем: при пересборке конфиг читает сам себя, и без
+        // фильтра WARP задваивался бы.
+        $sing['endpoints'] = array_values(array_filter($sing['endpoints'] ?? [], fn($e) => ($e['tag'] ?? null) !== 'warp'));
+        $sing['endpoints'] = array_merge($sing['endpoints'], $built['endpoints']);
+
+        $baseRules = array_values(array_filter(
+            $sing['route']['rules'] ?? [],
+            fn($r) => ($r['outbound'] ?? null) !== 'warp'
+                && ($r['action'] ?? null) !== 'reject'
+                && ($r['inbound'] ?? null) !== ['warp-probe']
+        ));
+        $sing['route']['rules'] = array_merge($built['rules'], $baseRules);
+        // Пробный inbound всегда идёт в WARP, независимо от warplist: иначе
+        // статус зависел бы от того, что админ вписал в списки.
+        if ($hasWarp) {
+            array_unshift($sing['route']['rules'], [
+                'inbound'  => ['warp-probe'],
+                'outbound' => 'warp',
+            ]);
+        }
 
         return $sing;
     }
@@ -656,9 +686,14 @@ public function backXtlsList($type, $page = 0)
 public function buildWarpBlockOutboundsRules($pac)
     {
         // Общая логика для main (singboxUpdateRules()) и для ноды (applyUsers()) —
-        // blocklist/warplist теперь синкаются на ноду вместе со списком клиентов
-        // (nodeSyncUsersSilent()), и каждая нода должна собирать те же block/warp
-        // outbound+правила у себя, а не только главный сервер.
+        // blocklist/warplist синкаются на ноду вместе со списком клиентов
+        // (nodeSyncUsersSilent()), и каждая нода собирает block/warp у себя.
+        //
+        // WARP — не socks-outbound на microsocks, а endpoint типа wireguard:
+        // туннель поднимает сам sing-box (userspace-стек, без tun и NET_ADMIN),
+        // поэтому UDP идёт нативно, а маршрута «мимо туннеля» не существует.
+        // Endpoint собирается из профиля wgcf в config/warp; регистрацию
+        // аккаунта (wgcf register/update) делает warpEnsureProfile().
         $toIpCidr = function ($k) {
             if (preg_match('~^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(/\d{1,2})?$~', $k, $m)) {
                 return $k . (empty($m[1]) ? '/32' : '');
@@ -667,9 +702,8 @@ public function buildWarpBlockOutboundsRules($pac)
         };
         // block — не outbound (в sing-box его смысла нет, современная схема —
         // action:"reject" прямо на правиле: https://sing-box.sagernet.org/
-        // configuration/route/rule_action/#reject), warp — реальный outbound
-        // (socks на microsocks внутри контейнера wp), поэтому у них разные
-        // "довески" к правилу.
+        // configuration/route/rule_action/#reject), warp — endpoint, поэтому у
+        // них разные "довески" к правилу.
         $buildRules = function (array $list, array $extra) use ($toIpCidr) {
             $domains = $ips = [];
             foreach (array_filter($list) as $k => $v) {
@@ -690,30 +724,108 @@ public function buildWarpBlockOutboundsRules($pac)
             return $rules;
         };
 
+        $endpoint = $this->warpEndpoint();
+        // Endpoint эмитится всегда, когда есть профиль wgcf: правила из
+        // warplist ссылаются на тег "warp" и без endpoint'а sing-box отверг бы
+        // весь конфиг. Профиля нет только пока регистрация в Cloudflare не
+        // прошла (см. warpEnsureProfile()); в этом состоянии правила
+        // переводятся в reject — «WARP недоступен» значит «заблокировано», а
+        // не «выпустить напрямую с IP сервера».
+        $warpExtra = $endpoint !== null ? ['outbound' => 'warp'] : ['action' => 'reject'];
+
         return [
-            'outbounds' => [
-                [
-                    'type'        => 'socks',
-                    'tag'         => 'warp',
-                    'server'      => '10.10.0.13',
-                    'server_port' => 1080,
-                ],
-            ],
-            'rules' => array_merge(
+            'endpoints' => $endpoint !== null ? [$endpoint] : [],
+            // Оставлено для совместимости с callers, которые пишут
+            // pac['singboxOutbounds']: своих outbound'ов у WARP больше нет.
+            'outbounds' => [],
+            'rules'     => array_merge(
                 $buildRules($pac['blocklist'] ?? [], ['action' => 'reject']),
-                $buildRules($pac['warplist'] ?? [], ['outbound' => 'warp']),
+                $buildRules($pac['warplist'] ?? [], $warpExtra),
             ),
+        ];
+    }
+
+// Профиль wgcf, из которого собирается endpoint. v4-версия — приоритет:
+// в ней уже вырезан IPv6, который WARP на большинстве VPS не поднимает.
+public function warpProfile(): string
+    {
+        foreach (['/config/warp/wgcf-profile-v4.conf', '/config/warp/wgcf-profile.conf', '/config/warp/profile.conf'] as $path) {
+            if (is_file($path)) {
+                $raw = (string) @file_get_contents($path);
+                if ($raw !== '') {
+                    return $raw;
+                }
+            }
+        }
+        return '';
+    }
+
+// endpoint wireguard для sing-box из профиля wgcf. null — профиля нет или в
+// нём не хватает ключей: тогда WARP считается выключенным (правила → reject).
+// reserved не нужен: аккаунт регистрирует wgcf, а не WARP-приложение.
+public function warpEndpoint()
+    {
+        $raw = $this->warpProfile();
+        if ($raw === '') {
+            return null;
+        }
+        $get = function (string $re, string $subject) {
+            return preg_match($re, $subject, $m) ? trim($m[1]) : '';
+        };
+        $private = $get('~^PrivateKey\s*=\s*(\S+)~m', $raw);
+        // В профиле wgcf адрес пишется списком: "172.16.0.2/32, fd01::2/128".
+        // Берём только первую (IPv4) часть — endpoint заявляет один address,
+        // а IPv6 в v4-профиле уже вырезан; regex останавливается на запятой.
+        $address = $get('~^Address\s*=\s*([^,\r\n]+)~m', $raw);
+        $mtu     = (int) ($get('~^MTU\s*=\s*(\d+)~m', $raw) ?: 0);
+        // Параметры peer'а — только из секции [Peer]: в [Interface] тоже есть
+        // строки вида Address/PrivateKey, и поиск по всему файлу их перепутает.
+        $peer = preg_match('~^\[Peer\](.*)$~ms', $raw, $m) ? $m[1] : '';
+        $public = $get('~^PublicKey\s*=\s*(\S+)~m', $peer);
+        $host   = '';
+        $port   = 2408;
+        if (preg_match('~^Endpoint\s*=\s*(\S+)~m', $peer, $e)) {
+            $parts = explode(':', trim($e[1]));
+            $host  = $parts[0];
+            $port  = (int) ($parts[1] ?? 0) ?: 2408;
+        }
+        $keepalive = (int) ($get('~^PersistentKeepalive\s*=\s*(\d+)~m', $peer) ?: 0);
+        if ($private === '' || $public === '' || $address === '' || $host === '') {
+            return null;
+        }
+        return [
+            'type'        => 'wireguard',
+            'tag'         => 'warp',
+            'address'     => [$address],
+            // WARP стабильно держит 1280; дефолт sing-box 1408 у части
+            // провайдеров даёт чёрные дыры на больших пакетах.
+            'mtu'         => $mtu ?: 1280,
+            'private_key' => $private,
+            'peers'       => [[
+                'address'     => $host,
+                'port'        => $port,
+                'public_key'  => $public,
+                'allowed_ips' => ['0.0.0.0/0'],
+                'persistent_keepalive_interval' => $keepalive ?: 25,
+            ]],
         ];
     }
 
 public function singboxUpdateRules()
     {
-        $c   = $this->getPacConf();
-        $xr  = $this->getSingbox();
+        $c     = $this->getPacConf();
+        $xr    = $this->getSingbox();
         $built = $this->buildWarpBlockOutboundsRules($c);
-        $xr['outbounds']         = $built['outbounds'];
-        $xr['routing']['rules'] = $built['rules'];
-        $this->restartSingbox($xr);
+        // Храним в pac то, что соберётся в конфиг: правила (block+warp) и
+        // endpoint. buildSingboxConfig() домонтирует их к базе из
+        // sing-server.json.
+        $this->updatePacConf(function ($pac) use ($built) {
+            $pac['singboxRoutingRules'] = $built['rules'];
+            $pac['singboxEndpoints']    = $built['endpoints'];
+            unset($pac['singboxOutbounds'], $pac['warpoff']);
+            return $pac;
+        });
+        $this->reloadSingbox($this->buildSingboxConfig($this->getPacConf()));
     }
 
 public function xtlsblock($page = 0)

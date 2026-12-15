@@ -934,13 +934,14 @@ public function delNode($id)
 public function nodeTeardown($ip)
     {
         // make delete само по себе не гарантированно чистит именованные
-        // volume'ы (sbbot_warp/sbbot_adguard — по опыту, system/volume prune
-        // не всегда их подбирают) и не трогает authorized_keys, куда
-        // nodeBootstrap() дописал ключ main — убираем явно, чтобы не
-        // оставлять ни ключ, ни данные warp/adguard после "удаления".
+        // volume'ы (sbbot_adguard — по опыту, system/volume prune не всегда их
+        // подбирает) и не трогает authorized_keys, куда nodeBootstrap()
+        // дописал ключ main — убираем явно, чтобы не оставлять ни ключ, ни
+        // данные adguard после "удаления". Тома sbbot_warp больше нет: профиль
+        // WARP живёт в ~/sbbot/config/warp и уходит вместе с каталогом.
         $pubkey = trim(file_get_contents('/ssh/key.pub'));
         $cmd = 'cd ~/sbbot && make d 2>/dev/null; '
-             . 'docker volume rm -f sbbot_warp sbbot_adguard 2>/dev/null; '
+             . 'docker volume rm -f sbbot_adguard 2>/dev/null; '
              . 'docker system prune -f -a 2>/dev/null; '
              . 'docker volume prune -f -a 2>/dev/null; '
              . 'grep -vxF ' . escapeshellarg($pubkey) . ' ~/.ssh/authorized_keys > ~/.ssh/authorized_keys.tmp 2>/dev/null '
@@ -2501,8 +2502,9 @@ public function applyUsers($json)
         // pac['singboxOutbounds']/['singboxRoutingRules'], которые тут
         // больше никто не считает.
         $built = $this->buildWarpBlockOutboundsRules($pac);
-        $pac['singboxOutbounds']    = $built['outbounds'];
+        $pac['singboxEndpoints']    = $built['endpoints'];
         $pac['singboxRoutingRules'] = $built['rules'];
+        unset($pac['singboxOutbounds'], $pac['warpoff']);
         $this->setPacConf($pac);
         // reloadSingbox() сам решит, нужен ли SIGHUP: главный шлёт сюда список
         // пользователей при любой своей правке, включая те, от которых конфиг

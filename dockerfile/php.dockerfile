@@ -39,8 +39,22 @@ RUN apk add --no-cache --update php85 \
     openssh \
     openssl \
     git \
+    jq \
+    curl \
     && ln -sf /usr/bin/php85 /usr/bin/php \
     && mkdir /root/.ssh
+
+# wgcf — регистрация аккаунта Cloudflare WARP и генерация профиля. Раньше жил
+# в отдельном контейнере wp вместе с wg-quick и microsocks; после перехода на
+# wireguard endpoint в sing-box от них ничего не нужно — сама регистрация
+# осталась. Версия зафиксирована: wgcf ходит в неофициальный API Cloudflare с
+# uTLS-отпечатком Android-приложения, и обновление может его сломать.
+# --version у wgcf нет — проверяем, что бинарник запускается и печатает справку.
+ARG WGCF_VERSION=2.3.1
+RUN wget -q -O /usr/bin/wgcf \
+        "https://github.com/ViRb3/wgcf/releases/download/v${WGCF_VERSION}/wgcf_${WGCF_VERSION}_linux_amd64" \
+    && chmod +x /usr/bin/wgcf \
+    && wgcf --help > /dev/null
 
 COPY --from=singbox /out/sing-box /usr/bin/sing-box
 
@@ -53,7 +67,7 @@ COPY --from=singbox /out/sing-box /usr/bin/sing-box
 COPY config/php-fpm.conf /etc/php85/php-fpm.conf
 RUN set -e; \
     mkdir -p /app /logs; \
-    for b in php php-fpm85 qrencode certbot xxd openssl git ssh-keygen sing-box; do \
+    for b in php php-fpm85 qrencode certbot xxd openssl git ssh-keygen sing-box wgcf curl jq; do \
         p=$(command -v "$b") && [ -x "$p" ] || { echo "ОТСУТСТВУЕТ ИЛИ НЕИСПОЛНЯЕМЫЙ БИНАРНИК: $b"; exit 1; }; \
     done; \
     [ -x /usr/sbin/sshd ] || { echo "ОТСУТСТВУЕТ sshd (нужен контейнеру service)"; exit 1; }; \
