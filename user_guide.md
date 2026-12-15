@@ -633,6 +633,57 @@ Origin-шаблоны (Шаблоны → Origin) — это файлы `config/
 cd ~/sbbot && mkdir -p /root/origin_keep && cp config/sing.json config/clash.json config/xray.json config/sing-server.json /root/origin_keep/ && make c && git pull && cp /root/origin_keep/*.json config/ && make r
 ```
 
+## `config/sing-server.json` — серверный конфиг
+
+Из этого файла бот собирает рабочий `/config/sing-box/config.json` (его
+перезаписывает при каждой пересборке, руками не править). В файле можно
+настраивать:
+
+- `log`, `dns`, `outbounds`, `route.rules`, `experimental` — как есть;
+- `inbounds` — форму каждого входящего: `listen`, `listen_port`, `multiplex`,
+  `network`, `padding_scheme`, `masquerade`, TLS-пути. Можно добавлять свои
+  inbound'ы и удалять стандартные; если стандартного тега нет, бот подставит
+  встроенный дефолт (страховка для старых установок).
+- `endpoints` — шаблон WARP (см. ниже).
+
+**Пользователи всегда подставляются из бота**, а не из файла: `users` в
+`vless-in`, `username`+`password` в `naive-in`, `name`+`password` в
+`anytls-in`/`hysteria2-in`. Правки этих полей в файле будут перезаписаны.
+
+### Шаблон WARP в `endpoints`
+
+В файле лежит скелет с плейсхолдерами, бот подставляет значения из профиля
+wgcf (`config/warp/`):
+
+```json
+"endpoints": [
+  {
+    "type": "wireguard", "tag": "warp", "mtu": 1280,
+    "address": ["~warp_address~"],
+    "private_key": "~warp_private_key~",
+    "peers": [{
+      "address": "~warp_peer_host~", "port": 2408,
+      "public_key": "~warp_peer_public_key~",
+      "allowed_ips": ["0.0.0.0/0"],
+      "persistent_keepalive_interval": 25
+    }]
+  }
+]
+```
+
+| Плейсхолдер | Откуда |
+|---|---|
+| `~warp_address~` | адрес интерфейса из профиля wgcf |
+| `~warp_private_key~` | приватный ключ WireGuard |
+| `~warp_peer_host~` | хост Cloudflare (порт — отдельным полем `port`) |
+| `~warp_peer_public_key~` | публичный ключ Cloudflare |
+
+`mtu`, `port`, `allowed_ips`, `persistent_keepalive_interval` — статика, правь
+свободно. Если профиля нет, endpoint не собирается и домены из списка `warp`
+блокируются (`reject`), а не идут напрямую. `warp-probe` (служебный socks на
+`10.10.1.19:1081` для проверки статуса) — обычный inbound, его тоже можно
+править или удалить; без него правило «probe → warp» не добавляется.
+
 ## Восстановление из бэкапа в консоли
 
 Если бот ещё не отвечает в Telegram (например, сразу после переустановки),

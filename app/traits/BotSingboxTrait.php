@@ -124,7 +124,10 @@ public function buildSingboxConfig($pac)
     {
         $hash      = $this->getHashBot();
         $transport = $pac['transport'] ?? 'Websocket';
-        $users     = [];
+
+        // VLESS-пользователи (uuid + имя). flow для Reality — единственное поле,
+        // которого нет в базе: транспорт переключает proto, а не админ.
+        $users = [];
         foreach ($pac['singboxClients'] ?? [] as $v) {
             if (empty($v['id']) || !empty($v['off'])) {
                 continue;
@@ -139,49 +142,7 @@ public function buildSingboxConfig($pac)
             $users[] = $u;
         }
 
-        $inbound = [
-            'type'        => 'vless',
-            'tag'         => 'vless-in',
-            'listen'      => '0.0.0.0',
-            'listen_port' => 443,
-            'users'       => $users,
-            // multiplex поддерживает только vless среди наших протоколов (naive/hysteria2/
-            // anytls мультиплексируются на своём транспортном уровне и такого поля не имеют).
-            'multiplex'   => [
-                'enabled' => true,
-                'padding' => true,
-            ],
-        ];
-
-        if ($transport == 'Reality') {
-            $dest   = $pac['reality']['destination'] ?? ($pac['reality']['domain'] ?? '') . ':443';
-            $server = explode(':', $dest)[0];
-            $port   = (int) (explode(':', $dest)[1] ?? 443);
-            $inbound['tls'] = [
-                'enabled'     => true,
-                'server_name' => $pac['reality']['domain'] ?? '',
-                'reality'     => [
-                    'enabled'   => true,
-                    'handshake' => [
-                        'server'      => $server,
-                        'server_port' => $port ?: 443,
-                    ],
-                    'private_key' => $pac['reality']['privateKey'] ?? '',
-                    'short_id'    => [$pac['reality']['shortId'] ?? ''],
-                ],
-            ];
-        } else {
-            $inbound['tls'] = ['enabled' => false];
-            $inbound['transport'] = [
-                'type' => 'ws',
-                'path' => "/ws$hash",
-            ];
-        }
-
-        // naive/anytls: TLS уже снят на ng (тот же паттерн, что и у vless-in выше — они
-        // приходят по внутренней docker-сети уже расшифрованными, ng слушает их поддомены
-        // сам). hysteria2 — единственный протокол на своём отдельном UDP-порту напрямую
-        // на sbx, TLS здесь остаётся на стороне sing-box (реальный сертификат сервера).
+        // Пользователи naive/anytls/hy2 — пара name/password.
         $protocolUsers = [];
         foreach ($pac['singboxClients'] ?? [] as $v) {
             if (empty($v['id']) || !empty($v['off']) || empty($v['password'])) {
@@ -190,106 +151,125 @@ public function buildSingboxConfig($pac)
             $protocolUsers[] = ['name' => $v['username'] ?? $v['id'], 'password' => $v['password']];
         }
 
-        $inbounds = [$inbound];
+        // ── inbound'ы: файл побеждает, дефолты только для недостающих тегов ──
+        //
+        // Раньше inbound'ы собирались в PHP и ПРИСВАИВАЛИСЬ в конфиг, то есть
+        // любой inbound или experimental.* из sing-server.json молча затирался
+        // при каждой пересборке. Теперь:
+        //   * берём inbounds из файла как есть (админ может менять порты,
+        //     padding_scheme, masquerade и добавлять свои inbound'ы);
+        //   * для тегов, которых в файле нет, подставляем скелет из
+        //     defaultSingboxInbounds() — иначе старая установка после
+        //     обновления не получила бы новый протокол вообще;
+        //   * users/users+password подставляем в ЛЮБОЙ inbound с известным
+        //     тегом: это производные данные из pac, дублировать их в файле
+        //     нельзя — иначе правка пользователя в боте не доехала бы до конфига.
+        $sing = json_decode(@file_get_contents('/config/sing-server.json') ?: '', true) ?: [];
+        $base = $this->defaultSingboxInbounds();
+        $inbounds = [];
+        foreach ($sing['inbounds'] ?? [] as $in) {
+            if (!is_array($in) || empty($in['tag'])) {
+                // Без тега inbound бесполезен: stats/route не смогут на него
+                // сослаться, а sing-box отвергнет конфиг.
+                continue;
+            }
+            $inbounds[$in['tag']] = $in;
+        }
+        foreach ($base as $tag => $skeleton) {
+            if (!isset($inbounds[$tag])) {
+                $inbounds[$tag] = $skeleton;
+            }
+        }
+        // Reality-ветка vless-in: dormant (транспорт недоступен из меню), но
+        // конфиг должен собираться, если паk участия переключили руками.
+        if ($transport == 'Reality' && !empty($inbounds['vless-in'])) {
+            $dest = $pac['reality']['destination'] ?? ($pac['reality']['domain'] ?? '') . ':443';
+            $inbounds['vless-in']['tls'] = [
+                'enabled'     => true,
+                'server_name' => $pac['reality']['domain'] ?? '',
+                'reality'     => [
+                    'enabled'   => true,
+                    'handshake' => [
+                        'server'      => explode(':', $dest)[0],
+                        'server_port' => (int) (explode(':', $dest)[1] ?? 443) ?: 443,
+                    ],
+                    'private_key' => $pac['reality']['privateKey'] ?? '',
+                    'short_id'    => [$pac['reality']['shortId'] ?? ''],
+                ],
+            ];
+            unset($inbounds['vless-in']['transport']);
+        } else {
+            // WS: путь зависит от hashbot, поэтому живёт в коде, а не в файле.
+            // Если админ задал свой transport в файле — respect: не трогаем.
+            if (!isset($inbounds['vless-in']['transport'])) {
+                $inbounds['vless-in']['tls']       = ['enabled' => false];
+                $inbounds['vless-in']['transport'] = ['type' => 'ws', 'path' => "/ws$hash"];
+            }
+        }
+        // Пользователи — в известные теги. Наличие поля в файле не проверяем:
+        // клиенты приходят из pac, и файл тут источник только для формы inbound'а.
+        //
+        // Имя пользователя в форматах называется по-разному: naive ждёт
+        // "username", anytls и hysteria2 — "name". Раньше различие было
+        // закодировано в ручной сборке каждого inbound'а и терялось при любом
+        // рефакторинге; sing-box на этом падает с «unknown field "name"».
+        if (isset($inbounds['vless-in'])) {
+            $inbounds['vless-in']['users'] = $users;
+        }
+        if (isset($inbounds['naive-in'])) {
+            $inbounds['naive-in']['users'] = array_map(
+                fn ($u) => ['username' => $u['name'], 'password' => $u['password']],
+                $protocolUsers
+            );
+        }
+        foreach (['anytls-in', 'hysteria2-in'] as $tag) {
+            if (isset($inbounds[$tag])) {
+                $inbounds[$tag]['users'] = $protocolUsers;
+            }
+        }
+        $sing['inbounds'] = array_values($inbounds);
 
-        $inbounds[] = [
-            'type'        => 'naive',
-            'tag'         => 'naive-in',
-            'listen'      => '0.0.0.0',
-            'listen_port' => 8444,
-            // network: tcp — TLS терминируется на ng, до sing-box доходит только
-            // обычный HTTP/2 по TCP; QUIC(UDP)-листенер naive требует TLS всегда,
-            // поэтому его нужно явно отключить, иначе sing-box не стартует.
-            'network'     => 'tcp',
-            'users'       => array_map(fn ($u) => ['username' => $u['name'], 'password' => $u['password']], $protocolUsers),
-            'tls'         => ['enabled' => false],
-        ];
+        // ── experimental: merge, а не replace ──
+        // clash_api/cache_file и прочие секции админа должны выживать. Поля,
+        // которые бот обязан держать в актуальном состоянии (v2ray_api), он
+        // переписывает — без них не работает статистика трафика.
+        $exp = is_array($sing['experimental'] ?? null) ? $sing['experimental'] : [];
+        $api = is_array($exp['v2ray_api'] ?? null) ? $exp['v2ray_api'] : [];
+        // Теги для stats — из ФАКТИЧЕСКИХ inbound'ов: если админ удалил
+        // hysteria2-in из файла, ссылка на него уронила бы check().
+        $api['listen'] = $api['listen'] ?? '127.0.0.1:8080';
+        $stats         = is_array($api['stats'] ?? null) ? $api['stats'] : [];
+        $stats['enabled']   = true;
+        $stats['inbounds']  = $this->singboxInboundTags($inbounds);
+        $stats['outbounds'] = $stats['outbounds'] ?? ['direct'];
+        $stats['users']     = array_values(array_unique(array_merge(
+            array_column($users, 'name'),
+            array_column($protocolUsers, 'name')
+        )));
+        $api['stats']    = $stats;
+        $exp['v2ray_api'] = $api;
+        $sing['experimental'] = $exp;
 
-        $inbounds[] = [
-            'type'           => 'anytls',
-            'tag'            => 'anytls-in',
-            'listen'         => '0.0.0.0',
-            'listen_port'    => 8445,
-            'users'          => $protocolUsers,
-            'padding_scheme' => [
-                'stop=8',
-                '0=30-30',
-                '1=100-400',
-                '2=400-500,c,500-1000,c,500-1000,c,500-1000,c,500-1000',
-                '3=9-9,500-1000',
-                '4=500-1000',
-                '5=500-1000',
-                '6=500-1000',
-                '7=500-1000',
-            ],
-            'tls'            => ['enabled' => false],
-        ];
-
-        $inbounds[] = [
-            'type'        => 'hysteria2',
-            'tag'         => 'hysteria2-in',
-            'listen'      => '0.0.0.0',
-            'listen_port' => 443,
-            // Чужой HTTP/3-запрос получает ответ сайта-обманки, а не отказ: тот
-            // же внутренний сайт, что ng отдаёт Telemt как decoy (8088, обычный
-            // HTTP — TLS здесь уже снял sing-box). По IP, а не по имени: в наших
-            // сетях включён IPv6, и DNS Docker отдал бы AAAA.
-            'masquerade'  => 'http://10.10.0.2:8088',
-            // Полосу, объявленную клиентом, не принимаем. Иначе sing-box
-            // переключается с BBR на Brutal, а тот намеренно игнорирует сигналы
-            // перегрузки — достаточно дописать её в ссылку руками.
-            'ignore_client_bandwidth' => true,
-            'users'       => $protocolUsers,
-            'tls'         => [
-                'enabled'          => true,
-                'certificate_path' => '/certs/cert_public',
-                'key_path'         => '/certs/cert_private',
-            ],
-        ];
-
-        // log/dns — чистая статика из /config/sing-server.json, правится руками прямо
-        // в файле. outbounds/route тоже читаются оттуда как база (чтобы админ мог
-        // руками добавить что-то своё).
-        $sing = json_decode(file_get_contents('/config/sing-server.json'), true) ?: [];
-        $sing['inbounds'] = $inbounds;
         // block/warp и endpoint считаются ЗДЕСЬ, а не берутся из pac: правила
         // ссылаются на тег "warp", и если сохранённые singboxRoutingRules
         // устарели (профиль появился/исчез после их записи), получился бы
         // конфиг со ссылкой на несуществующий endpoint — sing-box отверг бы
         // его целиком. Пересчёт на месте исключает такое расхождение.
         $built = $this->buildWarpBlockOutboundsRules($pac);
-        // Служебный inbound для проверки WARP: бот подключается к нему из php
-        // по internal-сети, отсюда правило ниже гонит его трафик в endpoint.
-        // Только 10.10.1.19 — sbx на internal, наружу порт не публикуется.
-        // Нужен лишь когда endpoint есть: без него правило из probe ссылалось
-        // бы на несуществующий outbound.
-        $hasWarp = !empty($built['endpoints']);
-        if ($hasWarp) {
-            $sing['inbounds'][] = [
-                'type'        => 'socks',
-                'tag'         => 'warp-probe',
-                'listen'      => '10.10.1.19',
-                'listen_port' => 1081,
-            ];
-        }
-        $sing['experimental'] = [
-            'v2ray_api' => [
-                'listen' => '127.0.0.1:8080',
-                'stats'  => [
-                    'enabled'   => true,
-                    'inbounds'  => ['vless-in', 'naive-in', 'anytls-in', 'hysteria2-in'],
-                    'outbounds' => ['direct'],
-                    'users'     => array_unique(array_merge(array_column($users, 'name'), array_column($protocolUsers, 'name'))),
-                ],
-            ],
-        ];
+        // Служебный inbound warp-probe живёт в config/sing-server.json, как и
+        // остальные: админ может поменять адрес/порт или убрать его вовсе.
+        // Правило «probe → warp» бот добавляет только если inbound реально
+        // есть И есть endpoint — иначе получилась бы ссылка на несуществующий
+        // outbound/тег и sing-box отверг конфиг целиком.
+        $inboundTags = array_column($sing['inbounds'], 'tag');
+        $hasWarp     = !empty($built['endpoints']) && in_array('warp-probe', $inboundTags, true);
 
         $baseOutbounds = array_values(array_filter($sing['outbounds'] ?? [], fn($o) => ($o['tag'] ?? null) !== 'warp'));
         $sing['outbounds'] = array_merge($baseOutbounds, $pac['singboxOutbounds'] ?? []);
 
-        // Endpoint'ы — из свежего расчёта (см. $built выше), старые записи
-        // всегда вычищаем: при пересборке конфиг читает сам себя, и без
-        // фильтра WARP задваивался бы.
+        // Endpoint'ы — из свежего расчёта (см. $built выше). Старые записи с
+        // тегом warp вычищаем: шаблон из файла уже содержит его, а при
+        // пересборке конфиг читает сам себя — без фильтра WARP задваивался бы.
         $sing['endpoints'] = array_values(array_filter($sing['endpoints'] ?? [], fn($e) => ($e['tag'] ?? null) !== 'warp'));
         $sing['endpoints'] = array_merge($sing['endpoints'], $built['endpoints']);
 
@@ -310,6 +290,92 @@ public function buildSingboxConfig($pac)
         }
 
         return $sing;
+    }
+
+// Теги сервисных inbound'ов (все, кроме служебного warp-probe): на них
+// ссылается experimental.v2ray_api.stats.inbounds. Только реально
+// существующие — ссылка на удалённый тег роняет check().
+public function singboxInboundTags(array $inbounds): array
+    {
+        $tags = [];
+        foreach ($inbounds as $in) {
+            $tag = (string) ($in['tag'] ?? '');
+            if ($tag !== '' && $tag !== 'warp-probe') {
+                $tags[] = $tag;
+            }
+        }
+        return $tags;
+    }
+
+// Дефолтные inbound'ы серверного конфига — «скелеты» без users. Основной
+// источник теперь config/sing-server.json (он же backup-origin): там эти же
+// объекты лежат целиком, админ может менять порты, padding_scheme, masquerade и
+// добавлять свои inbound'ы. Словарь нужен как fallback:
+//   1. старая установка после обновления — в её файле нового протокола нет, и
+//      без подстановки она не получила бы его вообще;
+//   2. пустой/битый файл — конфиг всё равно должен собраться.
+// Файл побеждает: скелет применяется ТОЛЬКО к тегам, которых в файле нет,
+// поэтому намеренно удалённый админом inbound не воскресает.
+// users сюда не попадают никогда: это производные данные из pac.
+public function defaultSingboxInbounds(): array
+    {
+        return [
+            'vless-in' => [
+                'type'        => 'vless',
+                'tag'         => 'vless-in',
+                'listen'      => '0.0.0.0',
+                'listen_port' => 443,
+                'multiplex'   => ['enabled' => true, 'padding' => true],
+            ],
+            'naive-in' => [
+                'type'        => 'naive',
+                'tag'         => 'naive-in',
+                'listen'      => '0.0.0.0',
+                'listen_port' => 8444,
+                // TLS терминируется на ng: до sing-box доходит обычный HTTP/2
+                // по TCP. QUIC(UDP)-листенер naive требует TLS всегда, поэтому
+                // его нужно явно отключить, иначе sing-box не стартует.
+                'network'     => 'tcp',
+                'tls'         => ['enabled' => false],
+            ],
+            'anytls-in' => [
+                'type'           => 'anytls',
+                'tag'            => 'anytls-in',
+                'listen'         => '0.0.0.0',
+                'listen_port'    => 8445,
+                'padding_scheme' => [
+                    'stop=8',
+                    '0=30-30',
+                    '1=100-400',
+                    '2=400-500,c,500-1000,c,500-1000,c,500-1000,c,500-1000',
+                    '3=9-9,500-1000',
+                    '4=500-1000',
+                    '5=500-1000',
+                    '6=500-1000',
+                    '7=500-1000',
+                ],
+                'tls'            => ['enabled' => false],
+            ],
+            'hysteria2-in' => [
+                'type'        => 'hysteria2',
+                'tag'         => 'hysteria2-in',
+                'listen'      => '0.0.0.0',
+                'listen_port' => 443,
+                // Чужой HTTP/3-запрос получает ответ сайта-обманки, а не отказ:
+                // тот же внутренний сайт, что ng отдаёт Telemt как decoy. По IP,
+                // а не по имени — в сетях включён IPv6, и DNS Docker отдал бы AAAA.
+                'masquerade'  => 'http://10.10.0.2:8088',
+                // Полосу, объявленную клиентом, не принимаем: иначе sing-box
+                // переключается с BBR на Brutal, а тот намеренно игнорирует
+                // сигналы перегрузки.
+                'ignore_client_bandwidth' => true,
+                'tls'         => [
+                    'enabled'          => true,
+                    'certificate_path' => '/certs/cert_public',
+                    'key_path'         => '/certs/cert_private',
+                ],
+            ],
+        ];
     }
 
 public function addXrUser()
@@ -763,6 +829,20 @@ public function warpProfile(): string
 // endpoint wireguard для sing-box из профиля wgcf. null — профиля нет или в
 // нём не хватает ключей: тогда WARP считается выключенным (правила → reject).
 // reserved не нужен: аккаунт регистрирует wgcf, а не WARP-приложение.
+// Endpoint wireguard для WARP. Шаблон берётся из config/sing-server.json
+// (`endpoints[tag=warp]`), а динамические значения подставляются из профиля
+// wgcf. Так в файле настраиваются mtu, keepalive, allowed_ips и адрес
+// Cloudflare, а в коде остаётся только то, что действительно меняется на
+// каждой установке (ключи и выданный Cloudflare адрес).
+//
+// Плейсхолдеры (см. user_guide.md):
+//   ~warp_address~          — выданный Cloudflare адрес интерфейса
+//   ~warp_private_key~      — приватный ключ WireGuard
+//   ~warp_peer_host~        — endpoint Cloudflare (хост; порт отдельным полем)
+//   ~warp_peer_public_key~  — публичный ключ Cloudflare
+//
+// null — профиля нет или шаблон не заполнен: тогда endpoint не эмитится, а
+// правила warplist становятся reject (не direct — иначе утечка с реального IP).
 public function warpEndpoint()
     {
         $raw = $this->warpProfile();
@@ -777,38 +857,67 @@ public function warpEndpoint()
         // Берём только первую (IPv4) часть — endpoint заявляет один address,
         // а IPv6 в v4-профиле уже вырезан; regex останавливается на запятой.
         $address = $get('~^Address\s*=\s*([^,\r\n]+)~m', $raw);
-        $mtu     = (int) ($get('~^MTU\s*=\s*(\d+)~m', $raw) ?: 0);
         // Параметры peer'а — только из секции [Peer]: в [Interface] тоже есть
         // строки вида Address/PrivateKey, и поиск по всему файлу их перепутает.
-        $peer = preg_match('~^\[Peer\](.*)$~ms', $raw, $m) ? $m[1] : '';
+        $peer   = preg_match('~^\[Peer\](.*)$~ms', $raw, $m) ? $m[1] : '';
         $public = $get('~^PublicKey\s*=\s*(\S+)~m', $peer);
         $host   = '';
-        $port   = 2408;
         if (preg_match('~^Endpoint\s*=\s*(\S+)~m', $peer, $e)) {
-            $parts = explode(':', trim($e[1]));
-            $host  = $parts[0];
-            $port  = (int) ($parts[1] ?? 0) ?: 2408;
+            $host = explode(':', trim($e[1]))[0];
         }
-        $keepalive = (int) ($get('~^PersistentKeepalive\s*=\s*(\d+)~m', $peer) ?: 0);
         if ($private === '' || $public === '' || $address === '' || $host === '') {
             return null;
         }
-        return [
-            'type'        => 'wireguard',
-            'tag'         => 'warp',
-            'address'     => [$address],
-            // WARP стабильно держит 1280; дефолт sing-box 1408 у части
-            // провайдеров даёт чёрные дыры на больших пакетах.
-            'mtu'         => $mtu ?: 1280,
-            'private_key' => $private,
-            'peers'       => [[
-                'address'     => $host,
-                'port'        => $port,
-                'public_key'  => $public,
-                'allowed_ips' => ['0.0.0.0/0'],
-                'persistent_keepalive_interval' => $keepalive ?: 25,
-            ]],
+
+        $map = [
+            '~warp_address~'         => $address,
+            '~warp_private_key~'     => $private,
+            '~warp_peer_host~'       => $host,
+            '~warp_peer_public_key~' => $public,
         ];
+
+        // Шаблон из файла. Нет шаблона (старая установка / админ удалил) —
+        // собираем минимальный встроенный, чтобы WARP не пропал после
+        // обновления.
+        $file = json_decode(@file_get_contents('/config/sing-server.json') ?: '', true) ?: [];
+        $tpl  = null;
+        foreach ($file['endpoints'] ?? [] as $ep) {
+            if (($ep['tag'] ?? null) === 'warp') {
+                $tpl = $ep;
+                break;
+            }
+        }
+        if ($tpl === null) {
+            $tpl = [
+                'type'        => 'wireguard',
+                'tag'         => 'warp',
+                'mtu'         => 1280,
+                'address'     => ['~warp_address~'],
+                'private_key' => '~warp_private_key~',
+                'peers'       => [[
+                    'address'    => '~warp_peer_host~',
+                    'port'       => 2408,
+                    'public_key' => '~warp_peer_public_key~',
+                    'allowed_ips' => ['0.0.0.0/0'],
+                    'persistent_keepalive_interval' => 25,
+                ]],
+            ];
+        }
+
+        $json = strtr(json_encode($tpl, JSON_UNESCAPED_SLASHES), $map);
+        // Остались незаполненные плейсхолдеры — шаблон неполный. Endpoint с
+        // литералом "~warp_..." sing-box отвергнет, поэтому считаем WARP
+        // недоступным (правила → reject), а не отдаём битый конфиг.
+        if (str_contains($json, '~warp_')) {
+            return null;
+        }
+        $ep = json_decode($json, true);
+        if (!is_array($ep)) {
+            return null;
+        }
+        $ep['type'] = 'wireguard';
+        $ep['tag']  = 'warp';
+        return $ep;
     }
 
 public function singboxUpdateRules()

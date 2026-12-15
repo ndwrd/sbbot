@@ -12,13 +12,101 @@
             }
         ]
     },
+    "inbounds": [
+        {
+            "type": "vless",
+            "tag": "vless-in",
+            "listen": "0.0.0.0",
+            "listen_port": 443,
+            "multiplex": {
+                "enabled": true,
+                "padding": true
+            }
+        },
+        {
+            "type": "naive",
+            "tag": "naive-in",
+            "listen": "0.0.0.0",
+            "listen_port": 8444,
+            "network": "tcp",
+            "tls": {
+                "enabled": false
+            }
+        },
+        {
+            "type": "anytls",
+            "tag": "anytls-in",
+            "listen": "0.0.0.0",
+            "listen_port": 8445,
+            "padding_scheme": [
+                "stop=8",
+                "0=30-30",
+                "1=100-400",
+                "2=400-500,c,500-1000,c,500-1000,c,500-1000,c,500-1000",
+                "3=9-9,500-1000",
+                "4=500-1000",
+                "5=500-1000",
+                "6=500-1000",
+                "7=500-1000"
+            ],
+            "tls": {
+                "enabled": false
+            }
+        },
+        {
+            "type": "hysteria2",
+            "tag": "hysteria2-in",
+            "listen": "0.0.0.0",
+            "listen_port": 443,
+            "masquerade": "http://10.10.0.2:8088",
+            "ignore_client_bandwidth": true,
+            "tls": {
+                "enabled": true,
+                "certificate_path": "/certs/cert_public",
+                "key_path": "/certs/cert_private"
+            }
+        },
+        {
+            "type": "socks",
+            "tag": "warp-probe",
+            "listen": "10.10.1.19",
+            "listen_port": 1081
+        }
+    ],
     "outbounds": [
         {
             "type": "direct",
             "tag": "direct"
         }
     ],
+    "endpoints": [
+        {
+            "type": "wireguard",
+            "tag": "warp",
+            "mtu": 1280,
+            "address": [
+                "~warp_address~"
+            ],
+            "private_key": "~warp_private_key~",
+            "peers": [
+                {
+                    "address": "~warp_peer_host~",
+                    "port": 2408,
+                    "public_key": "~warp_peer_public_key~",
+                    "allowed_ips": [
+                        "0.0.0.0/0"
+                    ],
+                    "persistent_keepalive_interval": 25
+                }
+            ]
+        }
+    ],
     "route": {
         "rules": []
+    },
+    "experimental": {
+        "clash_api": {
+            "external_controller": "127.0.0.1:9090"
+        }
     }
 }
