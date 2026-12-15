@@ -69,7 +69,15 @@ public function restartSingbox($c, $norestart = false)
 // class of bug as `docker exec ... &` needing `exec -d` to actually detach).
 public function reloadSingbox(array $sing)
     {
-        if ($this->writeSingboxRuntime($sing) === 'same') {
+        $written = $this->writeSingboxRuntime($sing);
+        if ($written === false) {
+            // Конфиг не прошёл check() (или не записался): рабочий файл на
+            // диске не тронут, старый sing-box продолжает работать. SIGHUP
+            // слать нельзя — он перечитает СТАРЫЙ файл, то есть оборвёт все
+            // соединения клиентов ради ничего. Ошибка уже в /logs/slow.
+            return false;
+        }
+        if ($written === 'same') {
             // Перезагружать нечего. Но процесса может не быть вовсе (упал,
             // либо контейнер не поднял его сам — start_singbox.sh запускает
             // sing-box только при уже готовом конфиге), поэтому холодный старт
@@ -86,16 +94,29 @@ public function reloadSingbox(array $sing)
         return true;
     }
 
-// Рабочий конфиг sing-box. Пишется во временный файл и подменяется rename'ом:
-// по SIGHUP sing-box читает конфиг ДВАЖДЫ (check(), затем заново для запуска),
-// и попади второе чтение на недописанный файл — sing-box завершается целиком,
-// а поднять его некому (контейнер sbx живёт на tail -f). Писателей несколько
-// (polling, cron, Unit), так что окно реальное.
+// Рабочий конфиг sing-box. Пишется во временный файл, проверяется `sing-box
+// check` и только потом подменяется rename'ом:
+//
+//   * по SIGHUP sing-box читает конфиг ДВАЖДЫ (check(), затем заново для
+//     запуска), и попади второе чтение на недописанный файл — sing-box
+//     завершается целиком, а поднять его некому (контейнер sbx живёт на
+//     tail -f). Писателей несколько (polling, cron, Unit), окно реальное.
+//   * сам SIGHUP не применяет битый конфиг (check внутри sing-box), НО файл
+//     на диске уже был бы испорчен — и следующий старт контейнера
+//     (`start_singbox.sh` читает /sing-box/config.json) не поднялся бы вовсе.
+//     Поэтому проверка ДО rename: битый конфиг остаётся только в .tmp, а
+//     рабочий файл не трогается, и старый sing-box продолжает работать.
+//
+// Проверка стоит ~100-200 мс (fork+exec sing-box), а вызывается только при
+// реальном изменении конфига — не на каждой пересборке.
 //
 // Лежит в отдельном каталоге, который sbx монтирует ЦЕЛИКОМ: mount одного файла
 // держится за inode, и после rename контейнер продолжал бы видеть старый файл.
 // /config/sing-server.json больше не перезаписывается — это база (log/dns и
 // ручные правки админа), из которой buildSingboxConfig() собирает этот файл.
+//
+// Возвращает: 'same' (ничего не изменилось), true (записано и применено),
+// false (ошибка записи/проверки — файл на диске НЕ тронут).
 public function writeSingboxRuntime(array $sing)
     {
         $dir  = '/config/sing-box';
@@ -112,8 +133,41 @@ public function writeSingboxRuntime(array $sing)
         @mkdir($dir, 0755, true);
         // pid в имени — у одновременных писателей не общий временный файл.
         $tmp = "$dir/config.json." . getmypid() . '.tmp';
-        if (file_put_contents($tmp, $json) === false || !rename($tmp, "$dir/config.json")) {
-            error_log("writeSingboxRuntime: cannot write $dir/config.json");
+        if (file_put_contents($tmp, $json) === false) {
+            error_log("writeSingboxRuntime: cannot write $tmp");
+            return false;
+        }
+        // Проверка на копии в контейнере sbx — тем же бинарником, который
+        // потом этот файл читает. В php каталог смонтирован как /config/sing-box,
+        // в sbx — как /sing-box (docker-compose), поэтому путь переводим; не
+        // basename(), иначе относительно корня, а не рабочего каталога.
+        //
+        // ssh() отдаёт только stdout и не возвращает код выхода, поэтому код
+        // печатаем сами (RC=...): пустой ответ тогда означает «sbx недоступен»,
+        // а не «конфиг плохой» — это разные ситуации и обрабатываются по-разному.
+        $inBox = '/sing-box/' . basename($tmp);
+        $check = trim((string) $this->ssh(
+            'sing-box check -c ' . escapeshellarg($inBox) . ' 2>&1; echo "RC=$?"',
+            'sbx',
+            true,
+            '/dev/null'
+        ));
+        if (preg_match('~RC=(\d+)~', $check, $m)) {
+            if ((int) $m[1] !== 0) {
+                // В лог — обрезанно: вывод содержит пути и ANSI-раскраску.
+                $this->slowLog('sing-box: новый конфиг отвергнут check(), рабочий файл не тронут: ' . substr($check, 0, 300));
+                @unlink($tmp);
+                return false;
+            }
+        } else {
+            // sbx не ответил (не запущен, ssh недоступен — стенд, нода в
+            // процессе обновления). Проверить нечем, но и блокировать запись
+            // нельзя: иначе конфиг не обновится вовсе. Пишем как раньше и
+            // оставляем след в журнале.
+            $this->slowLog('sing-box: check пропущен, sbx не ответил — конфиг записан без проверки');
+        }
+        if (!rename($tmp, "$dir/config.json")) {
+            error_log("writeSingboxRuntime: cannot rename $tmp");
             @unlink($tmp);
             return false;
         }
