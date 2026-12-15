@@ -2,6 +2,11 @@
 export
 
 IP := $(or $(IP),$(shell hostname -I | awk '{print $$1}'))
+# Метка стека для контейнеров (com.sbbot.version). Источник — файл version, а
+# не `git describe --tags`: без тега на релиз describe даёт «1.6.3-18-gc6329bb»,
+# и метка врала, пока тег не поставят. Формат файла — «15.12.2026 v1.6.6» в
+# первой строке, берём v-номер без префикса.
+VER := $(or $(VER),$(shell awk 'NR==1{for(i=1;i<=NF;i++) if($$i ~ /^v[0-9]/){sub(/^v/,"",$$i); print $$i; exit}}' version 2>/dev/null))
 
 b:
 	docker compose build
@@ -12,7 +17,7 @@ start: # запуск контейнеров
 	mkdir -p ./config/sing-box && [ -f ./config/sing-box/config.json ] || cp ./config/sing-server.json ./config/sing-box/config.json
 	[ -f ./config/nginx.conf ] || cp ./config/nginx_default.conf ./config/nginx.conf
 	[ -f ./config/upstream.conf ] || cp ./config/upstream_default.conf ./config/upstream.conf
-	IP=$(IP) VER=$(shell git describe --tags) docker compose --env-file ./.env --env-file ./override.env up -d --force-recreate
+	IP=$(IP) VER=$(VER) docker compose --env-file ./.env --env-file ./override.env up -d --force-recreate
 u: preup start
 d: # остановка контейнеров
 	-kill -9 $(shell cat ./update/update_pid) > /dev/null

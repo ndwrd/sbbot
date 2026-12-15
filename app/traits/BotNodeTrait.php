@@ -115,9 +115,13 @@ public function statusReport()
     {
         $st = $this->menuStatus();
         return [
-            // Та же строка версии, что в главном меню Бота: VER и ветка git.
+            // Та же строка версии, что в главном меню Бота: номер из /version
+            // (см. botVersion()) и ветка git. is_dir('/.git') — в стенде и на
+            // нестандартных сборках репозитория может не быть, а git тогда
+            // пишет "fatal: not a git repository" в stderr; на Windows-стенде
+            // редирект 2>/dev/null недоступен вовсе.
             'version'   => $this->botVersion(),
-            'branch'    => trim((string) exec('git -C / rev-parse --abbrev-ref HEAD 2>/dev/null')),
+            'branch'    => is_dir('/.git') ? trim((string) exec('git -C / rev-parse --abbrev-ref HEAD')) : '',
             'singbox'   => !empty($st['singbox']),
             'mtproto'   => !empty($st['mtproto']),
             'warp'      => !empty($st['warp']),
@@ -1242,13 +1246,24 @@ public function finishRebindNode($id, $authType, $secret)
         $this->nodeMenu($id);
     }
 
-// Версия, на которой сейчас работает бот. VER приходит из compose (git
-// describe --tags на момент запуска контейнеров), поэтому меняется ровно
-// тогда, когда контейнеры пересозданы новой версией — это и есть признак
-// завершённого обновления. Спрашивается у ноды через console.php.
+// Версия, на которой сейчас работает бот. Берётся из файла /version — того же,
+// из которого checkVersion() читает свой блок и по которому рассылает
+// уведомление, — а НЕ из VER/env. Раньше здесь был getenv('VER'), а его make
+// start считал через `git describe --tags`: без git-тега на каждый релиз
+// выходило «1.6.3-18-gc6329bb», и ровно это показывали меню и карточка ноды
+// (сравнение «нода отстала» при таком хвосте вообще не срабатывало —
+// version_compare ждёт чисто числовую строку). Файл version коммитится вместе
+// с релизом, поэтому версия меняется тогда же, когда и changelog.
+//
+// Запасная ветка: VER из compose (у старых образов /version может не быть
+// смонтирован). Пустая строка — нормальное состояние «версия неизвестна»,
+// вызывающие это учитывают. Спрашивается у ноды через console.php.
 public function botVersion()
     {
-        return trim((string) getenv('VER'));
+        // Разбор — тем же versionHeader(), что у checkVersion(): один формат
+        // «дд.мм.гггг vX.Y.Z» на весь бот, второй копии регулярки не нужно.
+        $v = $this->versionHeader((string) @file_get_contents('/version'));
+        return $v !== '' ? $v : trim((string) getenv('VER'));
     }
 
 // Метка запуска контейнера, в котором работает console.php (php ноды): btime

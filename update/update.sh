@@ -41,7 +41,12 @@ do
             tg_draft "clearing the directory"
             git reset --hard && git clean -fd
             tg_draft "downloading the update"
-            git fetch
+            # --tags: без него теги релизов остаются только на GitHub, и
+            # `git describe` на сервере продолжает описывать старый тег
+            # («1.6.3-18-g...»). Версия в меню теперь берётся из файла version
+            # и от тегов не зависит, но пусть они будут на месте — их читают
+            # git describe, GitHub Releases и ручной checkout.
+            git fetch --tags
             if [[ -n "$branch" ]]
             then
                 tg_draft "changing branch"

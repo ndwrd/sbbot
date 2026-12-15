@@ -631,7 +631,11 @@ protected function versionHeader(string $text): string
 // берём ветку, на которую переключает встроенный апдейт
 protected function updateBranch(): string
     {
-        $b = trim((string) exec('git -C / rev-parse --abbrev-ref HEAD'));
+        // is_dir('/.git') — на сервере .git смонтирован в php-контейнер, но в
+        // локальном стенде и на нестандартных сборках его может не быть, а
+        // git тогда пишет "fatal: not a git repository" в stderr (в fpm он
+        // попадает в лог). Проверка дешевле, чем запуск git впустую.
+        $b = is_dir('/.git') ? trim((string) exec('git -C / rev-parse --abbrev-ref HEAD')) : '';
         if ($b !== '' && $b !== 'HEAD') {
             return $b;
         }
@@ -1160,7 +1164,10 @@ public function menu($type = false, $arg = false, $return = false)
             }
             $st     = $this->menuStatus();
             $cron   = $this->dontshowcron ? '' : $this->i18n($st['cron'] ? 'on' : 'off') . ' cron';
-            $main[] = 'v' . getenv('VER') . " $branch" . ($update !== '' ? ' (' . $this->i18n('have updates') . ': ' . $update . ')' : '');
+            // Версия — из /version через botVersion(), а не из VER: VER считался
+            // `git describe --tags` и без тега на релиз превращался в
+            // «1.6.3-18-gc6329bb» (см. botVersion()).
+            $main[] = 'v' . $this->botVersion() . " $branch" . ($update !== '' ? ' (' . $this->i18n('have updates') . ': ' . $update . ')' : '');
 
             if (!empty($conf['domain'])) {
                 $main[] = '';
