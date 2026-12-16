@@ -295,13 +295,7 @@ public function action()
                 $this->nodeWarpAction($m[1], 'warpRegisterNow');
                 break;
             case preg_match('~^/nodeWarpKey (\w+)$~', $this->input['callback'], $m):
-                // Ввод ключа — это диалог в чате (вопрос → ответ), а он живёт
-                // в сессии главного. На ноде проще показать, как сделать по SSH.
-                $this->answer(
-                    $this->input['callback_id'],
-                    'on the node: cd ~/sbbot && make warp-key KEY=xxx',
-                    true
-                );
+                $this->nodeWarpKeyDialog($m[1]);
                 break;
             case preg_match('~^/nodeWarpReset (\w+)$~', $this->input['callback'], $m):
                 $this->nodeWarpAction($m[1], 'warpResetYes');

@@ -49,6 +49,10 @@ $i = [
         'en' => 'WARP+ key',
         'ru' => 'Ключ WARP+',
     ],
+    'enter warp key'       => [
+        'en' => 'enter WARP+ key (0 to remove)',
+        'ru' => 'введите ключ WARP+ (0 — снять)',
+    ],
     'warp reset'           => [
         'en' => 'Reset account',
         'ru' => 'Сбросить аккаунт',

@@ -113,10 +113,15 @@ protected function warpRegister(array $journal): array
         return ['ok' => true, 'action' => 'registered', 'reason' => ''];
     }
 
-// wgcf в образе php: таймаут и защита от «завис на TLS».
+// wgcf в образе php: таймаут и защита от «завис на TLS». Команду обязательно
+// оборачиваем в sh -c: timeout запускает только исполняемые файлы, а зовётся
+// он с «cd <каталог> && wgcf …» — cd это встроенная команда sh. Без обёртки
+// timeout падал с «can't execute 'cd': No such file or directory» (rc=127),
+// wgcf не запускался вовсе, а пользователь видел «no output (network or wgcf
+// failure)».
 protected function warpExec(string $cmd): string
     {
-        return trim((string) @shell_exec('timeout 45 ' . $cmd));
+        return trim((string) @shell_exec('timeout 45 sh -c ' . escapeshellarg($cmd)));
     }
 
 protected function warpExecOk(string $out): bool

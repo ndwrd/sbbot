@@ -420,6 +420,46 @@ public function nodeWarp($id)
         $this->update($this->input['chat'], $this->input['message_id'], $d['text'], $d['data'] ?: false);
     }
 
+// Ввод ключа WARP+ для ноды. Тот же диалог «вопрос → ответ», что у Бота
+// (warpKeyAsk/warpKeySave): вопрос отправляется в чат админа, ответ ловит
+// reply() и передаёт в nodeWarpKeySave. Выполняет ключ сама нода через
+// console.php — warpKey() у неё тот же, что у Бота.
+public function nodeWarpKeyDialog($id)
+    {
+        $node = $this->getNode($id);
+        if (empty($node)) {
+            return;
+        }
+        $r = $this->send(
+            $this->input['chat'],
+            "@{$this->input['username']} {$node['label']}: " . $this->i18n('enter warp key'),
+            $this->input['message_id'],
+            reply: $this->i18n('warp key'),
+        );
+        $_SESSION['reply'][$r['result']['message_id']] = [
+            'start_message' => $this->input['message_id'],
+            'callback'      => 'nodeWarpKeySave',
+            'args'          => [$id],
+        ];
+    }
+
+public function nodeWarpKeySave($key, $id)
+    {
+        $node = $this->getNode($id);
+        if (empty($node)) {
+            return;
+        }
+        $key = trim((string) $key);
+        $key = $key === '0' ? '' : $key;
+        $res = trim((string) $this->nodeConsole($node['ip'], 'warpKey', $key));
+        if ($res === '') {
+            $res = $this->i18n('node offline');
+        }
+        $this->send($this->input['chat'], "{$node['label']}: " . $res);
+        sleep(1);
+        $this->nodeWarp($id);
+    }
+
 // Выполнить действие WARP на ноде и показать результат админу. Клиентский
 // конфиг содержит приватный ключ, поэтому уходит отдельным сообщением; ошибки
 // и короткие ответы — всплывашкой, чтобы не засорять переписку.
