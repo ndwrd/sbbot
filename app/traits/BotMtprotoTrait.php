@@ -659,7 +659,7 @@ public function mtproto()
         $st     = $this->tgStatus();
         $web    = $this->tgWebOn();
         $host   = $this->tgWebHost();
-        $text[] = "Menu -> " . $this->i18n('telegram proxy');
+        $text[] = $this->i18n('menu') . " -> " . $this->i18n('telegram proxy');
         $text[] = '';
         $text[] = '<b>MTProto</b>';
         $text[] = "Status: $st";
@@ -738,7 +738,7 @@ public function tgLogsText($tail = 100)
 public function tgLogs()
     {
         $log  = $this->tgLogsText();
-        $text = "Menu -> " . $this->i18n('config') . " -> " . $this->i18n('logs') . " -> " . $this->i18n('mtproto') . "\n\n<pre>" . htmlspecialchars($log ?: '-') . "</pre>";
+        $text = $this->i18n('menu') . " -> " . $this->i18n('config') . " -> " . $this->i18n('logs') . " -> " . $this->i18n('mtproto') . "\n\n<pre>" . htmlspecialchars($log ?: '-') . "</pre>";
         $data = [
             [
                 [

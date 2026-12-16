@@ -214,7 +214,7 @@ public function nodeUpdateBatchWrite(array $state): bool
 
 public function nodesMenu()
     {
-        $text[] = "Menu -> " . $this->i18n('nodes');
+        $text[] = $this->i18n('menu') . " -> " . $this->i18n('nodes');
         $nodes  = $this->getNodes();
         if (empty($nodes)) {
             $text[] = $this->i18n('no nodes yet');
@@ -308,7 +308,7 @@ public function nodeMenu($id)
         $svc    = !$off && $online && is_array($cached['services'] ?? null) && time() - ($cached['servicesTime'] ?? 0) <= 120
             ? $cached['services']
             : null;
-        $text[] = "Menu -> " . $this->i18n('nodes') . " -> {$node['label']}";
+        $text[] = $this->i18n('menu') . " -> " . $this->i18n('nodes') . " -> {$node['label']}";
         if (!empty($svc['version'])) {
             $version = trim("v{$svc['version']} " . ($svc['branch'] ?? ''));
             // Нода отстала от главного — показываем, до какой версии обновить.
@@ -434,7 +434,7 @@ public function nodeMenu($id)
         $this->update($this->input['chat'], $this->input['message_id'], implode("\n", $text), $data);
     }
 
-// WARP на ноде: ТО ЖЕ меню, что у Бота. Текст и набор кнопок формирует сама
+// Warp на ноде: ТО ЖЕ меню, что у Бота. Текст и набор кнопок формирует сама
 // нода (warpMenuData() через console-мост), здесь только:
 //   - заменяем callback_data на node-роуты: действия должны выполняться на
 //     ноде, а не на главном;
@@ -451,7 +451,7 @@ public function nodeWarp($id)
         if (!is_array($d) || empty($d['text'])) {
             // Нода не ответила: то же, что видит админ в nodes_status.json.
             $cached = ($this->readJsonLocked('/config/nodes_status.json') ?: [])[$id]['services'] ?? null;
-            $text[] = "Menu -> " . $this->i18n('nodes') . " -> {$node['label']} -> " . $this->i18n('warp');
+            $text[] = $this->i18n('menu') . " -> " . $this->i18n('nodes') . " -> {$node['label']} -> " . $this->i18n('warp');
             $text[] = '';
             $text[] = '<b>' . $this->i18n('warp tunnel') . '</b>';
             $text[] = is_array($cached) && array_key_exists('warp', $cached)
@@ -494,7 +494,7 @@ public function nodeWarp($id)
         $this->update($this->input['chat'], $this->input['message_id'], $d['text'], $d['data'] ?: false);
     }
 
-// Ввод ключа WARP+ для ноды. Тот же диалог «вопрос → ответ», что у Бота
+// Ввод ключа Warp+ для ноды. Тот же диалог «вопрос → ответ», что у Бота
 // (warpKeyAsk/warpKeySave): вопрос отправляется в чат админа, ответ ловит
 // reply() и передаёт в nodeWarpKeySave. Выполняет ключ сама нода через
 // console.php — warpKey() у неё тот же, что у Бота.
@@ -534,7 +534,7 @@ public function nodeWarpKeySave($key, $id)
         $this->nodeWarp($id);
     }
 
-// Выполнить действие WARP на ноде и показать результат админу. Клиентский
+// Выполнить действие Warp на ноде и показать результат админу. Клиентский
 // конфиг содержит приватный ключ, поэтому уходит отдельным сообщением; ошибки
 // и короткие ответы — всплывашкой, чтобы не засорять переписку.
 public function nodeWarpAction($id, $method)
@@ -682,7 +682,7 @@ public function nodeDomains($id, $restart = false)
         $this->nodeCacheDomain($id);
         $node = $this->getNode($id);
 
-        $text[] = "Menu -> " . $this->i18n('nodes') . " -> {$node['label']} -> " . $this->i18n('Domains') . '/' . $this->i18n('Ports');
+        $text[] = $this->i18n('menu') . " -> " . $this->i18n('nodes') . " -> {$node['label']} -> " . $this->i18n('Domains') . '/' . $this->i18n('Ports');
         if (!empty($node['domain'])) {
             $text[] = "Domain: {$node['domain']}";
             if (!empty($node['naiveSubdomain'])) {
@@ -948,7 +948,7 @@ public function nodeStats($id)
         // на самой ноде, поэтому дополнительных параметров не нужно.
         $host = $this->nodeConsole($node['ip'], 'getHostStats') ?: [];
 
-        $text[] = "Menu -> " . $this->i18n('nodes') . " -> {$node['label']} -> Stats";
+        $text[] = $this->i18n('menu') . " -> " . $this->i18n('nodes') . " -> {$node['label']} -> " . $this->i18n('stats');
         $text[] = '<blockquote>';
         $text[] = '<b>' . $this->i18n('system') . '</b>';
         $text[] = $this->hostMetricsText($host);
@@ -1145,7 +1145,7 @@ public function nodeUpdateAllAsk()
             return;
         }
 
-        $text[] = "Menu -> " . $this->i18n('nodes') . " -> " . $this->i18n('update all nodes');
+        $text[] = $this->i18n('menu') . " -> " . $this->i18n('nodes') . " -> " . $this->i18n('update all nodes');
         $text[] = str_replace('%version%', $plan['version'], $this->i18n('node update all confirm'));
         $text[] = '';
         $text[] = $this->i18n('node update all targets') . ':';
@@ -1435,7 +1435,7 @@ public function nodeUpdateBatchFinish(array $state): void
 
 public function nodeUpdateAllStatusText(array $state): string
     {
-        $text[] = "Menu -> " . $this->i18n('nodes') . " -> " . $this->i18n('update all nodes');
+        $text[] = $this->i18n('menu') . " -> " . $this->i18n('nodes') . " -> " . $this->i18n('update all nodes');
         $text[] = str_replace('%version%', $state['targetVersion'] ?? '', $this->i18n(
             ($state['status'] ?? '') === 'running' ? 'node update all active status' : 'node update all done status'
         ));
@@ -1484,7 +1484,7 @@ public function nodeTeardown($ip)
         // подбирает) и не трогает authorized_keys, куда nodeBootstrap()
         // дописал ключ main — убираем явно, чтобы не оставлять ни ключ, ни
         // данные adguard после "удаления". Тома sbbot_warp больше нет: профиль
-        // WARP живёт в ~/sbbot/config/warp и уходит вместе с каталогом.
+        // Warp живёт в ~/sbbot/config/warp и уходит вместе с каталогом.
         $pubkey = trim(file_get_contents('/ssh/key.pub'));
         $cmd = 'cd ~/sbbot && make d 2>/dev/null; '
              . 'docker volume rm -f sbbot_adguard 2>/dev/null; '
@@ -1733,7 +1733,7 @@ public function nodeRebind($id)
             $this->nodeMenu($id);
             return;
         }
-        $text[] = "Menu -> " . $this->i18n('nodes') . " -> {$node['label']} -> " . $this->i18n('rebind node');
+        $text[] = $this->i18n('menu') . " -> " . $this->i18n('nodes') . " -> {$node['label']} -> " . $this->i18n('rebind node');
         $text[] = 'IP: ' . $this->nodeAddress($node);
         $text[] = '';
         $text[] = $this->i18n('rebind node hint');
@@ -2261,7 +2261,7 @@ public function nodeMtprotoMenu($id)
         $web        = $st != 'off' && !empty($node['tgWeb']);
         $host       = $this->nodeWebHost($node);
 
-        $text[] = "Menu -> " . $this->i18n('nodes') . " -> {$node['label']} -> " . $this->i18n('telegram proxy');
+        $text[] = $this->i18n('menu') . " -> " . $this->i18n('nodes') . " -> {$node['label']} -> " . $this->i18n('telegram proxy');
         $text[] = '';
         $text[] = '<b>MTProto</b>';
         $text[] = "Status: $st";
@@ -2584,7 +2584,7 @@ public function nodeLogs($id)
         }
         $raw = trim($this->ssh('for f in /logs/*; do [ -f "$f" ] && echo "$(wc -c < "$f") $(basename "$f")"; done', 'php', true, '/dev/null', $node['ip']));
 
-        $text[] = "Menu -> " . $this->i18n('nodes') . " -> {$node['label']} -> " . $this->i18n('logs');
+        $text[] = $this->i18n('menu') . " -> " . $this->i18n('nodes') . " -> {$node['label']} -> " . $this->i18n('logs');
         $data   = [];
         foreach (array_filter(explode("\n", $raw)) as $k => $line) {
             [$size, $name] = array_pad(explode(' ', $line, 2), 2, '');
@@ -2658,7 +2658,7 @@ public function nodeTgLogs($id)
         // для логов это нормальная строка, но подстраховываемся.
         $log = trim(is_scalar($raw) ? (string) $raw : '');
         $log = strlen($log) > 3000 ? '...' . substr($log, -3000) : $log;
-        $text = "Menu -> " . $this->i18n('nodes') . " -> {$node['label']} -> " . $this->i18n('logs') . " -> " . $this->i18n('mtproto')
+        $text = $this->i18n('menu') . " -> " . $this->i18n('nodes') . " -> {$node['label']} -> " . $this->i18n('logs') . " -> " . $this->i18n('mtproto')
             . "\n\n<pre>" . htmlspecialchars($log ?: '-') . "</pre>";
         $data = [
             [
@@ -3077,7 +3077,7 @@ public function nodeDnstt($id)
         $pac    = $this->nodeConsole($node['ip'], 'getPacConf') ?: [];
         $pubkey = trim((string) $this->ssh('cat /config/dnstt/server.pub 2>/dev/null', 'php', true, '/dev/null', $node['ip']));
 
-        $text[] = "Menu -> " . $this->i18n('nodes') . " -> {$node['label']} -> dnstt";
+        $text[] = $this->i18n('menu') . " -> " . $this->i18n('nodes') . " -> {$node['label']} -> " . $this->i18n('dnstt');
         if (!empty($pac['dnsttDomain']) && !empty($pac['dnsttPassword'])) {
             $text[] = "<pre>set the NS record for {$pac['dnsttDomain']}: tns.{$pac['domain']}\nset A record for tns.{$pac['domain']}: {$node['ip']}</pre>";
             $text[] = "account: <code>vpnbot:{$pac['dnsttPassword']}</code>";

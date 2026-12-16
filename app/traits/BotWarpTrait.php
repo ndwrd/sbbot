@@ -101,9 +101,9 @@ protected function warpRegister(array $journal): array
         if ($key !== '') {
             $out = $this->warpExec($env . 'wgcf update --license-key ' . escapeshellarg($key) . ' 2>&1');
             if (!$this->warpExecOk($out)) {
-                // Ключ не применился — профиль всё равно генерируем: WARP без
+                // Ключ не применился — профиль всё равно генерируем: Warp без
                 // плюса работает, а терять регистрацию из-за лицензии нельзя.
-                $warning = 'WARP+ update failed: ' . $this->warpShortError($out);
+                $warning = 'Warp+ update failed: ' . $this->warpShortError($out);
                 $this->slowLog('warp: wgcf update (license) failed: ' . $this->warpShortError($out));
             }
         }
@@ -142,7 +142,7 @@ protected function warpShortError(string $out): string
         return $out === '' ? 'no output (network or wgcf failure)' : mb_substr($out, 0, 200);
     }
 
-// IPv4-профиль: WARP на большинстве VPS не поднимает IPv6 (пакеты уходят в
+// IPv4-профиль: Warp на большинстве VPS не поднимает IPv6 (пакеты уходят в
 // никуда), а Go/curl по умолчанию выбирают AAAA и висят до таймаута. В
 // endpoint идут только v4-адрес и v4-маршрут; DNS вырезаем всегда —
 // интерфейсу sing-box'а DNS из профиля не нужен.
@@ -195,7 +195,7 @@ protected function warpJournalSave(array $data): void
         @file_put_contents(self::WARP_DIR . '/state.json', json_encode($data), LOCK_EX);
     }
 
-// Статус WARP — проба через служебный socks-inbound warp-probe в sbx
+// Статус Warp — проба через служебный socks-inbound warp-probe в sbx
 // (10.10.1.19:1081). Правило «inbound warp-probe → outbound warp» живёт в
 // конфиге sing-box независимо от warplist, поэтому проба проверяет именно
 // туннель, а не то, что админ вписал в списки.
@@ -239,7 +239,7 @@ public function warpProbe(): string
 // минуту, а не на каждом проходе cron (раз в 10 с), и красный — только после
 // двух неудач подряд: одна медленная попытка статус не меняет. Состояние между
 // проходами — в том же menu_status.json, так что переживает и перезапуск cron.
-// Рабочими считаются и on, и plus (WARP+).
+// Рабочими считаются и on, и plus (Warp+).
 public function warpMenuStatus()
     {
         $prev = json_decode(@file_get_contents('/config/menu_status.json') ?: '', true) ?: [];
@@ -255,11 +255,11 @@ public function warpMenuStatus()
         ];
     }
 
-// Ключ WARP+ для серверного туннеля:
+// Ключ Warp+ для серверного туннеля:
 //   docker compose exec -T php php console.php warpKey <ключ>
 //   make warp-key KEY=<ключ>
 // Пустой ключ снимает license из pac. Сам аккаунт Cloudflare остаётся с
-// прежним ключом: wgcf умеет только обновлять аккаунт с ключом, снять WARP+
+// прежним ключом: wgcf умеет только обновлять аккаунт с ключом, снять Warp+
 // программно нельзя (это же ограничение было и в схеме с wp).
 //
 // После смены ключа профиль перегенерируется и endpoint в конфиге
@@ -312,11 +312,11 @@ public function warpReset()
         return 'warp account reset; press register account to create a new profile';
     }
 
-// Диагностический экран WARP. Меню в боте убрано, роуты /warp, /warpPlus и
+// Диагностический экран Warp. Меню в боте убрано, роуты /warp, /warpPlus и
 // /offWarp тоже удалены (старые кнопки в переписке больше ничего не вызывают),
 // но метод остаётся доступен из console.php — поэтому он не показывает
 // секретов: приватный ключ из wgcf-profile.conf, device_id/access_token из
-// wgcf-account.toml и license WARP+ в чат не попадают. Раньше здесь печатались
+// wgcf-account.toml и license Warp+ в чат не попадают. Раньше здесь печатались
 // оба файла целиком и ключ — одно нажатие старой кнопки отдавало всё это в
 // Telegram.
 public function warp()
@@ -328,7 +328,7 @@ public function warp()
             preg_match('~warp=(\w+)~', $trace, $m);
             $status = trim($m[1] ?? '') ?: 'off';
         }
-        $text[] = "Menu -> " . $this->i18n('warp');
+        $text[] = $this->i18n('menu') . " -> " . $this->i18n('warp');
         $text[] = "status: <code>" . $status . "</code>";
         if ($trace !== '') {
             // loc/ip — реальный выходной адрес: видно, что туннель живой и
@@ -385,9 +385,9 @@ public function warp()
         );
     }
 
-// Готовый клиентский endpoint WARP с detour через VLESS. Для случая «весь
-// трафик клиента — в WARP, но до сервера по своему протоколу»: клиент идёт
-// vless/ws на сервер и уже оттуда — в Cloudflare. Так WARP видит адрес
+// Готовый клиентский endpoint Warp с detour через VLESS. Для случая «весь
+// трафик клиента — в Warp, но до сервера по своему протоколу»: клиент идёт
+// vless/ws на сервер и уже оттуда — в Cloudflare. Так Warp видит адрес
 // сервера, а не клиента.
 //
 // Возвращает JSON-объект для endpoints клиентского конфига. Тег endpoint
@@ -395,9 +395,9 @@ public function warp()
 // 🇷🇺RU|Warp), иначе два разных объекта получили бы один тег.
 //
 // ВАЖНО: используется ТОТ ЖЕ серверный аккаунт wgcf. Пока на сервере тоже
-// поднят WARP, оба сеанса идут с одного ключа и перебивают друг другу
+// поднят Warp, оба сеанса идут с одного ключа и перебивают друг другу
 // source-порт — handshake может флапать. Если нужен стабильный клиентский
-// туннель, серверный WARP лучше не держать в этот момент (или завести
+// туннель, серверный Warp лучше не держать в этот момент (или завести
 // отдельный аккаунт — см. todo.todo).
 //
 // console.php зовёт без чата: печатаем текст в stdout.
@@ -405,10 +405,10 @@ public function warpClientOutbound(string $detour = ''): string
     {
         $ep = $this->warpEndpoint();
         if ($ep === null) {
-            return "error: WARP profile is missing (run make warp-reset)";
+            return "error: Warp profile is missing (run make warp-reset)";
         }
         $detour = trim($detour);
-        // detour обязателен: без него это был бы обычный WARP-выход прямо с
+        // detour обязателен: без него это был бы обычный Warp-выход прямо с
         // клиентского IP, то есть не то, что просили. Подставляем тег из
         // аргумента либо подсказку-заглушку.
         $ep['detour'] = $detour !== '' ? $detour : 'REPLACE_WITH_VLESS_TAG';
@@ -501,16 +501,16 @@ public function warpResetYes()
         $this->warpMenu();
     }
 
-// Ввод ключа WARP+ в чате. warpPlus() уже есть (кнопка из старых сообщений),
+// Ввод ключа Warp+ в чате. warpPlus() уже есть (кнопка из старых сообщений),
 // но там no-chat ветка не предусмотрена, поэтому вход отдельный: спрашиваем
 // ключ и передаём в warpKey().
 public function warpKeyAsk()
     {
         $r = $this->send(
             $this->input['chat'],
-            "@{$this->input['username']} enter WARP+ key (0 to remove)",
+            "@{$this->input['username']} enter Warp+ key (0 to remove)",
             $this->input['message_id'],
-            reply: 'enter WARP+ key',
+            reply: 'enter Warp+ key',
         );
         $_SESSION['reply'][$r['result']['message_id']] = [
             'start_message'  => $this->input['message_id'],
@@ -560,7 +560,7 @@ public function warpMenuData(): array
         $journal    = $this->warpJournal();
         $hasProfile = $this->warpProfile() !== '';
 
-        $text[] = "Menu -> " . $this->i18n('warp');
+        $text[] = $this->i18n('menu') . " -> " . $this->i18n('warp');
         $text[] = '';
         $text[] = '<b>' . $this->i18n('warp tunnel') . '</b>';
         $text[] = 'Status: ' . ($state === 'off' ? 'off' : $state);

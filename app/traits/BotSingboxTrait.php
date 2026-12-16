@@ -325,12 +325,12 @@ public function buildSingboxConfig($pac)
 
         // Endpoint'ы — из свежего расчёта (см. $built выше). Старые записи с
         // тегом warp вычищаем: шаблон из файла уже содержит его, а при
-        // пересборке конфиг читает сам себя — без фильтра WARP задваивался бы.
+        // пересборке конфиг читает сам себя — без фильтра Warp задваивался бы.
         $sing['endpoints'] = array_values(array_filter($sing['endpoints'] ?? [], fn($e) => ($e['tag'] ?? null) !== 'warp'));
         $sing['endpoints'] = array_merge($sing['endpoints'], $built['endpoints']);
 
         // Удаляем из шаблона только правила, принадлежащие генерируемым
-        // WARP-маршрутам. Пользовательские action:reject — политика админа,
+        // Warp-маршрутам. Пользовательские action:reject — политика админа,
         // она не зависит от наличия endpoint и должна сохраняться.
         $baseRules = array_values(array_filter(
             $sing['route']['rules'] ?? [],
@@ -338,7 +338,7 @@ public function buildSingboxConfig($pac)
                 && ($r['inbound'] ?? null) !== ['warp-probe']
         ));
         $sing['route']['rules'] = array_merge($built['rules'], $baseRules);
-        // Пробный inbound всегда идёт в WARP, независимо от warplist: иначе
+        // Пробный inbound всегда идёт в Warp, независимо от warplist: иначе
         // статус зависел бы от того, что админ вписал в списки.
         if ($hasWarp) {
             array_unshift($sing['route']['rules'], [
@@ -813,7 +813,7 @@ public function buildWarpBlockOutboundsRules($pac)
         // blocklist/warplist синкаются на ноду вместе со списком клиентов
         // (nodeSyncUsersSilent()), и каждая нода собирает block/warp у себя.
         //
-        // WARP — не socks-outbound на microsocks, а endpoint типа wireguard:
+        // Warp — не socks-outbound на microsocks, а endpoint типа wireguard:
         // туннель поднимает сам sing-box (userspace-стек, без tun и NET_ADMIN),
         // поэтому UDP идёт нативно, а маршрута «мимо туннеля» не существует.
         // Endpoint собирается из профиля wgcf в config/warp; регистрацию
@@ -853,14 +853,14 @@ public function buildWarpBlockOutboundsRules($pac)
         // warplist ссылаются на тег "warp" и без endpoint'а sing-box отверг бы
         // весь конфиг. Профиля нет только пока регистрация в Cloudflare не
         // прошла (см. warpEnsureProfile()); в этом состоянии правила
-        // переводятся в reject — «WARP недоступен» значит «заблокировано», а
+        // переводятся в reject — «Warp недоступен» значит «заблокировано», а
         // не «выпустить напрямую с IP сервера».
         $warpExtra = $endpoint !== null ? ['outbound' => 'warp'] : ['action' => 'reject'];
 
         return [
             'endpoints' => $endpoint !== null ? [$endpoint] : [],
             // Оставлено для совместимости с callers, которые пишут
-            // pac['singboxOutbounds']: своих outbound'ов у WARP больше нет.
+            // pac['singboxOutbounds']: своих outbound'ов у Warp больше нет.
             'outbounds' => [],
             'rules'     => array_merge(
                 $buildRules($pac['blocklist'] ?? [], ['action' => 'reject']),
@@ -870,7 +870,7 @@ public function buildWarpBlockOutboundsRules($pac)
     }
 
 // Профиль wgcf, из которого собирается endpoint. v4-версия — приоритет:
-// в ней уже вырезан IPv6, который WARP на большинстве VPS не поднимает.
+// в ней уже вырезан IPv6, который Warp на большинстве VPS не поднимает.
 public function warpProfile(): string
     {
         foreach (['/config/warp/wgcf-profile-v4.conf', '/config/warp/wgcf-profile.conf', '/config/warp/profile.conf'] as $path) {
@@ -885,9 +885,9 @@ public function warpProfile(): string
     }
 
 // endpoint wireguard для sing-box из профиля wgcf. null — профиля нет или в
-// нём не хватает ключей: тогда WARP считается выключенным (правила → reject).
-// reserved не нужен: аккаунт регистрирует wgcf, а не WARP-приложение.
-// Endpoint wireguard для WARP. Шаблон берётся из config/sing-server.json
+// нём не хватает ключей: тогда Warp считается выключенным (правила → reject).
+// reserved не нужен: аккаунт регистрирует wgcf, а не Warp-приложение.
+// Endpoint wireguard для Warp. Шаблон берётся из config/sing-server.json
 // (`endpoints[tag=warp]`), а динамические значения подставляются из профиля
 // wgcf. Так в файле настраиваются mtu, keepalive, allowed_ips и адрес
 // Cloudflare, а в коде остаётся только то, что действительно меняется на
@@ -935,7 +935,7 @@ public function warpEndpoint()
         ];
 
         // Шаблон из файла. Нет шаблона (старая установка / админ удалил) —
-        // собираем минимальный встроенный, чтобы WARP не пропал после
+        // собираем минимальный встроенный, чтобы Warp не пропал после
         // обновления.
         $file = json_decode(@file_get_contents('/config/sing-server.json') ?: '', true) ?: [];
         $tpl  = null;
@@ -964,7 +964,7 @@ public function warpEndpoint()
 
         $json = strtr(json_encode($tpl, JSON_UNESCAPED_SLASHES), $map);
         // Остались незаполненные плейсхолдеры — шаблон неполный. Endpoint с
-        // литералом "~warp_..." sing-box отвергнет, поэтому считаем WARP
+        // литералом "~warp_..." sing-box отвергнет, поэтому считаем Warp
         // недоступным (правила → reject), а не отдаём битый конфиг.
         if (str_contains($json, '~warp_')) {
             return null;
@@ -997,7 +997,7 @@ public function singboxUpdateRules()
 
 public function xtlsblock($page = 0)
     {
-        $text[] = "Menu -> " . $this->i18n('vless') . ' -> ' . $this->i18n('routes') . ' -> block list';
+        $text[] = $this->i18n('menu') . " -> " . $this->i18n('vless') . ' -> ' . $this->i18n('routes') . ' -> ' . $this->i18n('block list title');
 
         [$data] = $this->listPac('blocklist', $page, 'xtlsblock');
         $data[] = [
@@ -1016,7 +1016,7 @@ public function xtlsblock($page = 0)
 
 public function xtlswarp($page = 0)
     {
-        $text[] = "Menu -> " . $this->i18n('vless') . ' -> ' . $this->i18n('routes') . ' -> warp list';
+        $text[] = $this->i18n('menu') . " -> " . $this->i18n('vless') . ' -> ' . $this->i18n('routes') . ' -> ' . $this->i18n('warp list title');
 
         [$data] = $this->listPac('warplist', $page, 'xtlswarp');
         $data[] = [
@@ -1037,7 +1037,7 @@ public function xtlsproxy($page = 0)
     {
         $_SESSION['proxylistentry'] = 1;
         $p = $this->getPacConf();
-        $text[] = "Menu -> " . $this->i18n('vless') . ' -> ' . $this->i18n('routes') . ' -> proxy list';
+        $text[] = $this->i18n('menu') . " -> " . $this->i18n('vless') . ' -> ' . $this->i18n('routes') . ' -> ' . $this->i18n('proxy list title');
         [$data] = $this->listPac('includelist', $page, 'xtlsproxy');
         $data[] = [
             [
@@ -1055,7 +1055,7 @@ public function xtlsproxy($page = 0)
 
 public function xtlsapp($page = 0)
     {
-        $text[] = "Menu -> " . $this->i18n('vless') . ' -> ' . $this->i18n('routes') . ' -> package list';
+        $text[] = $this->i18n('menu') . " -> " . $this->i18n('vless') . ' -> ' . $this->i18n('routes') . ' -> ' . $this->i18n('package list title');
 
         [$data] = $this->listPac('packagelist', $page, 'xtlsapp');
         $p      = $this->getPacConf();
@@ -1075,7 +1075,7 @@ public function xtlsapp($page = 0)
 
 public function xtlsprocess($page = 0)
     {
-        $text[] = "Menu -> " . $this->i18n('vless') . ' -> ' . $this->i18n('routes') . ' -> process list';
+        $text[] = $this->i18n('menu') . " -> " . $this->i18n('vless') . ' -> ' . $this->i18n('routes') . ' -> ' . $this->i18n('process list title');
 
         [$data] = $this->listPac('processlist', $page, 'xtlsprocess');
         $data[] = [
@@ -1094,7 +1094,7 @@ public function xtlsprocess($page = 0)
 
 public function xtlssubnet($page = 0)
     {
-        $text[] = "Menu -> " . $this->i18n('vless') . ' -> ' . $this->i18n('routes') . ' -> subnet';
+        $text[] = $this->i18n('menu') . " -> " . $this->i18n('vless') . ' -> ' . $this->i18n('routes') . ' -> ' . $this->i18n('subnet title');
 
         [$data] = $this->listPac('subnetlist', $page, 'xtlssubnet');
         $data[] = [
@@ -1113,7 +1113,7 @@ public function xtlssubnet($page = 0)
 
 public function xtlsrulesset($page = 0)
     {
-        $text[] = "Menu -> " . $this->i18n('vless') . ' -> ' . $this->i18n('routes') . ' -> rulesset list';
+        $text[] = $this->i18n('menu') . " -> " . $this->i18n('vless') . ' -> ' . $this->i18n('routes') . ' -> ' . $this->i18n('rulesset list title');
 
         [$data, $tmp] = $this->listPac('rulessetlist', $page, 'xtlsrulesset', 1);
         $text = array_merge($text, $tmp ?: []);
@@ -1442,10 +1442,10 @@ public function statsMenu()
         $host = $this->getHostStats();
         $conf = $this->getPacConf();
 
-        $text[] = "Menu -> " . $this->i18n('vless') . ' -> Stats';
+        $text[] = $this->i18n('menu') . " -> " . $this->i18n('vless') . ' -> ' . $this->i18n('stats');
         $text[] = '';
         $text[] = '<blockquote>';
-        $text[] = '<b>System</b>';
+        $text[] = '<b>' . $this->i18n('system') . '</b>';
         $text[] = $this->hostMetricsText($host);
         $text[] = 'Sing-box uptime: ' . $this->formatUptime($sys['uptime'] ?? 0);
         $text[] = 'Sing-box memory: ' . $this->getMB($sys['alloc'] ?? 0);
@@ -1658,7 +1658,7 @@ public function templates($type)
         $domain = $this->getDomain();
         $hash   = $this->getHashBot();
         $labels = ['sing' => 'Sing-box', 'clash' => 'Mihomo', 'xray' => 'Xray'];
-        $text[] = "Menu -> " . $this->i18n('vless') . " -> " . ($labels[$type] ?? $this->i18n($type)) . " templates";
+        $text[] = $this->i18n('menu') . " -> " . $this->i18n('vless') . " -> " . ($labels[$type] ?? $this->i18n($type)) . " -> " . $this->i18n('templates');
         $text[] = <<<TEXT
             <code>~outbound~</code>
             <code>~subnet~</code>
@@ -1755,7 +1755,7 @@ public function singbox()
         $c      = $this->getSingbox();
         $p      = $this->getPacConf();
         $text[] = '';
-        $text[] = "Menu -> " . $this->i18n('vless');
+        $text[] = $this->i18n('menu') . " -> " . $this->i18n('vless');
         $text[] = '';
         if (!empty($c['inbounds'][0]['streamSettings']['realitySettings']['serverNames'][0])) {
             $text[] = "fake domain: <code>{$c['inbounds'][0]['streamSettings']['realitySettings']['serverNames'][0]}</code>";
@@ -1823,7 +1823,7 @@ public function users($page = 0)
     {
         $c      = $this->getSingbox();
         $st     = $this->getSingboxStats();
-        $text[] = "Menu -> " . $this->i18n('users');
+        $text[] = $this->i18n('menu') . " -> " . $this->i18n('users');
         $data   = [];
         $on = $off = 0;
         foreach ($c['inbounds'][0]['settings']['clients'] as $k => $v) {
@@ -1898,7 +1898,7 @@ public function users($page = 0)
 
 public function templatesMenu()
     {
-        $text[] = "Menu -> " . $this->i18n('vless') . ' -> ' . $this->i18n('templates');
+        $text[] = $this->i18n('menu') . " -> " . $this->i18n('vless') . ' -> ' . $this->i18n('templates');
 
         $data = [
             [[
@@ -1930,7 +1930,7 @@ public function templatesMenu()
 
 public function routes()
     {
-        $text[] = "Menu -> " . $this->i18n('vless') . ' -> routes';
+        $text[] = $this->i18n('menu') . " -> " . $this->i18n('vless') . ' -> ' . $this->i18n('routes');
 
         $data = [
             [[
@@ -1993,7 +1993,7 @@ public function templateUser($type, $i)
     {
         $c         = $this->getSingbox();
         $pac       = $this->getPacConf();
-        $text[]    = "Menu -> " . $this->i18n('vless') . " -> {$c['inbounds'][0]['settings']['clients'][$i]['username']}\n";
+        $text[]    = $this->i18n('menu') . " -> " . $this->i18n('vless') . " -> {$c['inbounds'][0]['settings']['clients'][$i]['username']}\n";
         // ?? [] — именованных шаблонов может не быть вообще (их добавляют руками)
         $templates = $pac["{$type}templates"] ?? [];
         $data[]    = [
@@ -2050,7 +2050,7 @@ public function userXr($i)
         $scheme = empty($this->nginxGetTypeCert()) ? 'http' : 'https';
         $hash   = $this->getHashBot();
 
-        $text[] = "Menu -> " . $this->i18n('vless') . " -> {$c['username']}\n";
+        $text[] = $this->i18n('menu') . " -> " . $this->i18n('vless') . " -> {$c['username']}\n";
         if (file_exists(dirname(__DIR__) . '/subscription.php')) {
             $text[] = "<b><a href='$scheme://{$domain}/pac$hash/sub?id={$c['id']}'>Subscription</a></b>";
         }
@@ -3160,9 +3160,9 @@ public function outboundsMenu($nodeId = null)
         $off = $this->outboundsOffFor($nodeId);
         if ($nodeId !== null) {
             $node = $this->getNode($nodeId);
-            $text[] = "Menu -> " . $this->i18n('nodes') . " -> {$node['label']} -> " . $this->i18n('outbounds');
+            $text[] = $this->i18n('menu') . " -> " . $this->i18n('nodes') . " -> {$node['label']} -> " . $this->i18n('outbounds');
         } else {
-            $text[] = "Menu -> " . $this->i18n('vless') . " -> " . $this->i18n('outbounds');
+            $text[] = $this->i18n('menu') . " -> " . $this->i18n('vless') . " -> " . $this->i18n('outbounds');
         }
         $data = [];
         foreach ($this->outboundProtocols() as $key => $label) {

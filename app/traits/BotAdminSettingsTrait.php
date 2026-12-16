@@ -617,7 +617,7 @@ public function domainsMenu()
 public function configMenu()
     {
         $conf   = $this->getPacConf();
-        $text[] = "Menu -> " . $this->i18n('config');
+        $text[] = $this->i18n('menu') . " -> " . $this->i18n('config');
 
         $data = [
             [

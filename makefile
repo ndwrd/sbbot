@@ -15,7 +15,7 @@ preup:
 start: # запуск контейнеров
 	touch ./override.env ./docker-compose.override.yml ./config/location.conf ./config/override.conf ./config/deny ./config/pac.json
 	mkdir -p ./config/sing-box && [ -f ./config/sing-box/config.json ] || cp ./config/sing-server.json ./config/sing-box/config.json
-	# Каталог аккаунта WARP — на хосте, не в docker-томе: профиль должен
+	# Каталог аккаунта Warp — на хосте, не в docker-томе: профиль должен
 	# переживать make r/reset/dv. В .gitignore, иначе git clean -fd снёс бы.
 	mkdir -p ./config/warp && chmod 700 ./config/warp
 	[ -f ./config/nginx.conf ] || cp ./config/nginx_default.conf ./config/nginx.conf
@@ -72,13 +72,13 @@ restore-check: # проверка файла бэкапа без восстан�
 	docker compose exec -T php php restore.php --check < "$(or $(FILE),backup.json)"
 mtproto:
 	docker compose exec php php mtproto.php
-warp: # диагностика серверного WARP: проба через warp-probe, endpoint, регистрация
+warp: # диагностика серверного Warp: проба через warp-probe, endpoint, регистрация
 	docker compose exec -T php php console.php warp
-warp-key: # ключ WARP+ для серверного туннеля: make warp-key KEY=xxx (пусто — снять)
+warp-key: # ключ Warp+ для серверного туннеля: make warp-key KEY=xxx (пусто — снять)
 	docker compose exec -T php php console.php warpKey "$(KEY)"
 warp-client: # готовый клиентский wireguard-outbound с detour: make warp-client DETOUR=тег
 	docker compose exec -T php php console.php warpClientOutbound "$(DETOUR)"
-warp-reset: # удалить аккаунт WARP; новую регистрацию запускать отдельно вручную
+warp-reset: # удалить аккаунт Warp; новую регистрацию запускать отдельно вручную
 	rm -rf ./config/warp
 	docker compose exec -T php php console.php warpReset
 cron: # установка задачи в cron для автозапуска при перезагрузке

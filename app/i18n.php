@@ -50,16 +50,16 @@ $i = [
         'ru' => 'Ключ Warp+',
     ],
     'enter warp key'       => [
-        'en' => 'enter WARP+ key (0 to remove)',
-        'ru' => 'введите ключ WARP+ (0 — снять)',
+        'en' => 'enter Warp+ key (0 to remove)',
+        'ru' => 'введите ключ Warp+ (0 — снять)',
     ],
     'warp reset'           => [
         'en' => 'Reset account',
         'ru' => 'Сбросить аккаунт',
     ],
     'warp reset ask'       => [
-        'en' => 'Delete the WARP account and register a new one? Registration is rate-limited by Cloudflare, so this is not always instant.',
-        'ru' => 'Удалить аккаунт WARP и зарегистрировать новый? Регистрация ограничена Cloudflare по частоте, поэтому получится не всегда и не сразу.',
+        'en' => 'Delete the Warp account and register a new one? Registration is rate-limited by Cloudflare, so this is not always instant.',
+        'ru' => 'Удалить аккаунт Warp и зарегистрировать новый? Регистрация ограничена Cloudflare по частоте, поэтому получится не всегда и не сразу.',
     ],
     'warp status unknown'  => [
         'en' => 'status unknown',
@@ -301,6 +301,14 @@ $i = [
         'en' => 'Yes',
         'ru' => 'Да',
     ],
+    'no'  => [
+        'en' => 'No',
+        'ru' => 'Нет',
+    ],
+    'nip.io' => [
+        'en' => 'nip.io',
+        'ru' => 'nip.io',
+    ],
     'delete all'  => [
         'en' => 'Delete all',
         'ru' => 'Удалить всё',
@@ -352,6 +360,38 @@ $i = [
     'routes'  => [
         'en' => 'Routes',
         'ru' => 'Маршруты',
+    ],
+    'block list title' => [
+        'en' => 'Block List',
+        'ru' => 'Чёрный список',
+    ],
+    'warp list title' => [
+        'en' => 'Warp List',
+        'ru' => 'Список Warp',
+    ],
+    'proxy list title' => [
+        'en' => 'Proxy List',
+        'ru' => 'Список прокси',
+    ],
+    'package list title' => [
+        'en' => 'Package List',
+        'ru' => 'Список пакетов',
+    ],
+    'process list title' => [
+        'en' => 'Process List',
+        'ru' => 'Список процессов',
+    ],
+    'subnet title' => [
+        'en' => 'Subnets',
+        'ru' => 'Подсети',
+    ],
+    'rulesset list title' => [
+        'en' => 'Rule Set Lists',
+        'ru' => 'Списки правил',
+    ],
+    'dnstt' => [
+        'en' => 'DNS Tunnel',
+        'ru' => 'DNS-туннель',
     ],
     'outbounds'  => [
         'en' => 'Outbounds',

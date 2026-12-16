@@ -44,7 +44,7 @@ RUN apk add --no-cache --update php85 \
     && ln -sf /usr/bin/php85 /usr/bin/php \
     && mkdir /root/.ssh
 
-# wgcf — регистрация аккаунта Cloudflare WARP и генерация профиля. Раньше жил
+# wgcf — регистрация аккаунта Cloudflare Warp и генерация профиля. Раньше жил
 # в отдельном контейнере wp вместе с wg-quick и microsocks; после перехода на
 # wireguard endpoint в sing-box от них ничего не нужно — сама регистрация
 # осталась. Версия зафиксирована: wgcf ходит в неофициальный API Cloudflare с

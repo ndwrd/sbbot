@@ -246,7 +246,7 @@ public function deleteAll($type)
                 $dir = 'domains';
                 break;
             case 'warplist':
-                $dir = 'WARP';
+                $dir = 'Warp';
                 break;
             case 'blocklist':
                 $dir = 'BLOCK';
@@ -264,9 +264,7 @@ public function deleteAll($type)
                 $dir = 'rulesset';
                 break;
         }
-        $text   = <<<text
-                Menu -> $dir -> delete all
-                text;
+        $text   = $this->i18n('menu') . ' -> ' . $dir . ' -> ' . $this->i18n('delete all');
         $data[] = [
             [
                 'text'          => $this->i18n('yes'),
