@@ -637,6 +637,138 @@ $i = [
         'en' => 'updating...',
         'ru' => 'обновление...',
     ],
+    'update all nodes' => [
+        'en' => 'Update all nodes',
+        'ru' => 'Обновить все ноды',
+    ],
+    'node update all running' => [
+        'en' => 'Updating nodes…',
+        'ru' => 'Идёт обновление нод…',
+    ],
+    'node update all active' => [
+        'en' => 'A bulk update is already running',
+        'ru' => 'Массовое обновление уже выполняется',
+    ],
+    'node update all none' => [
+        'en' => 'No online nodes need an update',
+        'ru' => 'Нет доступных нод, которым требуется обновление',
+    ],
+    'node update all confirm' => [
+        'en' => 'Update eligible nodes to v%version% one by one? Each node is backed up before updating.',
+        'ru' => 'Обновить подходящие ноды до v%version% по очереди? Перед обновлением каждой ноды создаётся бэкап.',
+    ],
+    'node update all targets' => [
+        'en' => 'Will update',
+        'ru' => 'Будут обновлены',
+    ],
+    'node update all skipped' => [
+        'en' => 'Will skip',
+        'ru' => 'Будут пропущены',
+    ],
+    'node update all start' => [
+        'en' => 'Start update',
+        'ru' => 'Начать обновление',
+    ],
+    'node update all cancel' => [
+        'en' => 'Cancel',
+        'ru' => 'Отмена',
+    ],
+    'node update all off' => [
+        'en' => 'disabled',
+        'ru' => 'выключена',
+    ],
+    'node update all updating' => [
+        'en' => 'already updating',
+        'ru' => 'уже обновляется',
+    ],
+    'node update all busy' => [
+        'en' => 'another operation is running',
+        'ru' => 'выполняется другая операция',
+    ],
+    'node update all status unknown' => [
+        'en' => 'status is unknown or stale',
+        'ru' => 'статус неизвестен или устарел',
+    ],
+    'node update all offline' => [
+        'en' => 'offline',
+        'ru' => 'не в сети',
+    ],
+    'node update all version unknown' => [
+        'en' => 'version is unknown',
+        'ru' => 'версия неизвестна',
+    ],
+    'node update all current' => [
+        'en' => 'already up to date',
+        'ru' => 'версия актуальна',
+    ],
+    'node update all removed' => [
+        'en' => 'node was removed',
+        'ru' => 'нода удалена',
+    ],
+    'node update all start failed' => [
+        'en' => 'could not start update',
+        'ru' => 'не удалось запустить обновление',
+    ],
+    'node update all started' => [
+        'en' => 'Bulk update to v%version% started. Queue: %started%; initially skipped: %skipped%. Nodes are updated one by one.',
+        'ru' => 'Начато массовое обновление до v%version%. В очереди: %started%; пропущено изначально: %skipped%. Ноды обновляются по очереди.',
+    ],
+    'node update all item' => [
+        'en' => 'Node %current% of %total%',
+        'ru' => 'Нода %current% из %total%',
+    ],
+    'node update all active status' => [
+        'en' => 'Bulk update to v%version% is running',
+        'ru' => 'Идёт массовое обновление до v%version%',
+    ],
+    'node update all done status' => [
+        'en' => 'Bulk update to v%version% finished',
+        'ru' => 'Массовое обновление до v%version% завершено',
+    ],
+    'node update all progress' => [
+        'en' => 'Processed: %done%/%total%',
+        'ru' => 'Обработано: %done%/%total%',
+    ],
+    'node update all counts' => [
+        'en' => 'Started: %started%; failed: %failed%; skipped: %skipped%',
+        'ru' => 'Запущено: %started%; ошибок: %failed%; пропущено: %skipped%',
+    ],
+    'node update all current label' => [
+        'en' => 'Current node',
+        'ru' => 'Текущая нода',
+    ],
+    'node update all refresh' => [
+        'en' => 'Refresh status',
+        'ru' => 'Обновить статус',
+    ],
+    'node update all finished' => [
+        'en' => 'Bulk update to v%version% finished',
+        'ru' => 'Массовое обновление до v%version% завершено',
+    ],
+    'node update all launched count' => [
+        'en' => 'Updates started: %count%',
+        'ru' => 'Запущено обновлений: %count%',
+    ],
+    'node update all updated count' => [
+        'en' => 'Updated: %count%',
+        'ru' => 'Обновлено: %count%',
+    ],
+    'node update all failed count' => [
+        'en' => 'Failed: %count%',
+        'ru' => 'С ошибкой: %count%',
+    ],
+    'node update all skipped count' => [
+        'en' => 'Skipped: %count%',
+        'ru' => 'Пропущено: %count%',
+    ],
+    'node update all result ok' => [
+        'en' => 'updated',
+        'ru' => 'обновлена',
+    ],
+    'node update all result failed' => [
+        'en' => 'update failed or timed out',
+        'ru' => 'ошибка или таймаут обновления',
+    ],
     'Domains' => [
         'en' => 'Domains',
         'ru' => 'Домены',

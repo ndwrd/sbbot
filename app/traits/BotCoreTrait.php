@@ -199,6 +199,18 @@ public function action()
             case preg_match('~^/nodeUpdate (\w+)$~', $this->input['callback'], $m):
                 $this->nodeUpdate($m[1]);
                 break;
+            case $this->input['callback'] === '/nodeUpdateAllAsk':
+                $this->nodeUpdateAllAsk();
+                break;
+            case $this->input['callback'] === '/nodeUpdateAllYes':
+                $this->nodeUpdateAllYes();
+                break;
+            case $this->input['callback'] === '/nodeUpdateAllCancel':
+                $this->nodeUpdateAllCancel();
+                break;
+            case $this->input['callback'] === '/nodeUpdateAllStatus':
+                $this->nodeUpdateAllStatus();
+                break;
             case preg_match('~^/nodeDnstt (\w+)$~', $this->input['callback'], $m):
                 $this->nodeDnstt($m[1]);
                 break;
@@ -586,6 +598,7 @@ public function cron()
             'checkMenuStatus', 'checkNodesStatus', 'collectNodesTraffic', 'shutdownClientXr',
             'checkVersion', 'checkBackup', 'checkLogs', 'checkResetSingboxStats', 'checkCert',
             'singboxStatsUser', 'checkNodeProvisioning', 'checkNodeUpdating', 'checkNodeRestarting',
+            'checkNodeUpdateBatch',
             'checkNodeCerts', 'checkNodeAutoCleanLogs', 'checkAppDownloadLinks',
             'checkTgWebAddr',
         ];
