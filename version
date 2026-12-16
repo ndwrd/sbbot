@@ -1,3 +1,25 @@
+16.12.2026 v1.6.7
+* WARP: туннель переехал в sing-box — wireguard endpoint вместо контейнера wp
+  (wg-quick + microsocks). UDP/QUIC идёт через WARP нативно, маршрута мимо
+  туннеля не существует, контейнер wp и образ wg удалены.
+* WARP: регистрация wgcf — в php-образе, автоматически по отсутствию профиля,
+  с бэкоффом 5м/30м/1ч/3ч и остановкой после 5 неудач (make warp-reset).
+  Профиль в config/warp (bind-mount): make r/reset/dv его больше не удаляют.
+* WARP: раздел в главном меню и в карточке ноды — состояние туннеля и аккаунта,
+  регистрация, сброс, ключ WARP+ и «Конфиг для клиента» с detour этого сервера.
+* WARP: make warp-client отдаёт готовый wireguard-outbound с detour на vless;
+  make warp-on/off удалены — «убрать с WARP» = перенести адрес в domain/subnet.
+* sing-server.json стал источником формы inbound'ов и шаблона WARP: порты,
+  padding_scheme, masquerade, clash_api и свои inbound'ы больше не затираются,
+  users подставляются из pac. Шаблон endpoint'а — с плейсхолдерами ~warp_*~.
+* sing-box: новый конфиг проверяется `sing-box check` до подмены файла; при
+  провале рабочий файл не трогается и SIGHUP не шлётся.
+* версия в меню и карточке ноды читается из /version, а не из git describe —
+  без тега на релиз больше не будет «1.6.3-18-gc6329bb».
+* ноды: обновить обязательно — удалён контейнер wp, раздел Warp в карточке
+  ноды вызывает warpMenuData() на самой ноде, а config/sing-server.json
+  должен получить новые inbound'ы и шаблон endpoint'а.
+
 15.12.2026 v1.6.6
 * WARP: из чата убраны секреты — роуты /warp, /warpPlus и /offWarp удалены,
   warp() показывает только статус, endpoint, handshake и маску ключа.
