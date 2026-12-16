@@ -165,8 +165,19 @@ switch (true) {
                                     let mode = 'tree';
                                     try { mode = localStorage.getItem('sbbot_editor_mode') || 'tree'; } catch (e) {}
                                     if (mode !== 'code') mode = 'tree';
-                                    const options = { mode: mode }
-                                    const editor = new JSONEditor(container, options)
+                                    let editor;
+                                    const saveText = '{$bot->i18n('save')}';
+                                    function updateSaveButton() {
+                                        if (!editor) return;
+                                        try {
+                                            JSON.parse(editor.getText());
+                                            tg.MainButton.setText(saveText);
+                                        } catch (err) {
+                                            tg.MainButton.setText('invalid JSON');
+                                        }
+                                    }
+                                    const options = { mode: mode, onChange: updateSaveButton }
+                                    editor = new JSONEditor(container, options)
                                     editor.set({$t})
                                     function setMode(m) {
                                         if (editor.getMode() === m) {
@@ -181,7 +192,7 @@ switch (true) {
                                         if (m === 'tree') {
                                             try { JSON.parse(editor.getText()); }
                                             catch (err) {
-                                                tg.MainButton.setText('invalid JSON');
+                                                updateSaveButton();
                                                 return;
                                             }
                                         }
@@ -189,11 +200,12 @@ switch (true) {
                                         try { localStorage.setItem('sbbot_editor_mode', m); } catch (e) {}
                                         $('#mode-tree').toggleClass('active', m === 'tree');
                                         $('#mode-code').toggleClass('active', m === 'code');
+                                        updateSaveButton();
                                     }
                                     $('#mode-tree').on('click', () => setMode('tree'));
                                     $('#mode-code').on('click', () => setMode('code'));
                                     setMode(mode);
-                                    tg.MainButton.show().setText('{$bot->i18n('save')}').onClick(function (e) {
+                                    tg.MainButton.show().setText(saveText).onClick(function (e) {
                                         var self = this;
                                         $.ajax({
                                             url: '/webapp$hash/save?' + tg.initData,

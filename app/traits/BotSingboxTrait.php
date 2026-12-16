@@ -83,7 +83,9 @@ public function reloadSingbox(array $sing)
             // sing-box только при уже готовом конфиге), поэтому холодный старт
             // остаётся. pidof есть в busybox, как и pkill ниже.
             $this->ssh('pidof sing-box >/dev/null || sing-box run -c /sing-box/config.json', 'sbx', false);
-            return false;
+            // Конфиг уже совпадает с рабочим файлом: применения не требуется,
+            // это успешное состояние для вызывающих, проверяющих результат.
+            return true;
         }
         // Строго перед перезагрузкой: счётчики v2ray_api обнуляются вместе со
         // старым экземпляром, и накопленную сессию надо сложить в global. Без
@@ -327,10 +329,12 @@ public function buildSingboxConfig($pac)
         $sing['endpoints'] = array_values(array_filter($sing['endpoints'] ?? [], fn($e) => ($e['tag'] ?? null) !== 'warp'));
         $sing['endpoints'] = array_merge($sing['endpoints'], $built['endpoints']);
 
+        // Удаляем из шаблона только правила, принадлежащие генерируемым
+        // WARP-маршрутам. Пользовательские action:reject — политика админа,
+        // она не зависит от наличия endpoint и должна сохраняться.
         $baseRules = array_values(array_filter(
             $sing['route']['rules'] ?? [],
             fn($r) => ($r['outbound'] ?? null) !== 'warp'
-                && ($r['action'] ?? null) !== 'reject'
                 && ($r['inbound'] ?? null) !== ['warp-probe']
         ));
         $sing['route']['rules'] = array_merge($built['rules'], $baseRules);
@@ -988,7 +992,7 @@ public function singboxUpdateRules()
             unset($pac['singboxOutbounds'], $pac['warpoff']);
             return $pac;
         });
-        $this->reloadSingbox($this->buildSingboxConfig($this->getPacConf()));
+        return $this->reloadSingbox($this->buildSingboxConfig($this->getPacConf()));
     }
 
 public function xtlsblock($page = 0)

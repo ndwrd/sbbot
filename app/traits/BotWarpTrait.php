@@ -71,7 +71,9 @@ public function warpEnsureProfile(bool $force = false): array
 
         $this->warpJournalSave(['attempts' => 0, 'lastError' => '', 'lastTry' => $now, 'nextTry' => 0, 'parked' => 0]);
         // Профиль появился/сменился — endpoint в конфиге надо пересобрать.
-        $this->singboxUpdateRules();
+        if (!$this->singboxUpdateRules()) {
+            $result['warning'] = trim(($result['warning'] ?? '') . '; sing-box config was not applied', '; ');
+        }
         return $result;
     }
 
@@ -278,7 +280,9 @@ public function warpKey($key = '')
             return $c;
         });
         if ($key === '') {
-            $this->singboxUpdateRules();
+            if (!$this->singboxUpdateRules()) {
+                return 'error: warp+ key removed, but sing-box config was not applied';
+            }
             return 'warp+ key removed (Cloudflare account keeps its license)';
         }
         // Применяем ключ только к существующему аккаунту. Ввод ключа не должен
@@ -302,7 +306,9 @@ public function warpReset()
                 @unlink($f);
             }
         }
-        $this->singboxUpdateRules();
+        if (!$this->singboxUpdateRules()) {
+            return 'error: warp account reset, but sing-box config was not applied';
+        }
         return 'warp account reset; press register account to create a new profile';
     }
 
@@ -437,7 +443,7 @@ public function warpRegisterNow()
             $r['ok']
                 ? $this->i18n('warp register ok') . (!empty($r['warning']) ? '; ' . $r['warning'] : '')
                 : mb_substr($r['reason'], 0, 180),
-            !$r['ok']
+            !$r['ok'] || !empty($r['warning'])
         );
         $this->warpMenu();
     }
@@ -447,9 +453,12 @@ public function warpRegisterNow()
 public function warpRegisterText(): string
     {
         $r = $this->warpEnsureProfile();
-        return $r['ok']
-            ? 'registered' . (!empty($r['warning']) ? '; ' . $r['warning'] : '')
-            : 'error: ' . $r['reason'];
+        if (!$r['ok']) {
+            return 'error: ' . $r['reason'];
+        }
+        return !empty($r['warning'])
+            ? 'warning: registered; ' . $r['warning']
+            : 'registered';
     }
 
 // Методы для console.php на нодах возвращают результат вместо попытки
@@ -488,7 +497,7 @@ public function warpResetAsk()
 public function warpResetYes()
     {
         $r = $this->warpReset();
-        $this->answer($this->input['callback_id'], mb_substr($r, 0, 180));
+        $this->answer($this->input['callback_id'], mb_substr($r, 0, 180), str_starts_with($r, 'error:'));
         $this->warpMenu();
     }
 

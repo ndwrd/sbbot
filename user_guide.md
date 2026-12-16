@@ -696,9 +696,11 @@ cd ~/sbbot && mkdir -p /root/origin_keep && cp config/sing.json config/clash.jso
 
 - `log`, `dns`, `outbounds`, `route.rules`, `experimental` — как есть;
 - `inbounds` — форму каждого входящего: `listen`, `listen_port`, `multiplex`,
-  `network`, `padding_scheme`, `masquerade`, TLS-пути. Можно добавлять свои
-  inbound'ы и удалять стандартные; если стандартного тега нет, бот подставит
-  встроенный дефолт (страховка для старых установок).
+  `network`, `padding_scheme`, `masquerade`, TLS-пути. Можно менять настройки
+  стандартных inbound'ов и добавлять свои. Если в файле отсутствует один из
+  стандартных тегов `vless-in`, `naive-in`, `anytls-in` или `hysteria2-in`,
+  бот добавит его со встроенными настройками. Поэтому удаление этих inbound'ов
+  из файла не отключает их: бот восстановит их при сборке конфига.
 - `endpoints` — шаблон WARP (см. ниже).
 
 **Пользователи всегда подставляются из бота**, а не из файла: `users` в

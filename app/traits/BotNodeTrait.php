@@ -482,7 +482,11 @@ public function nodeWarpAction($id, $method)
             }
             $this->send($this->input['chat'], "<pre>" . htmlspecialchars($res, ENT_NOQUOTES) . "</pre>");
         } else {
-            $this->answer($this->input['callback_id'], mb_substr($res, 0, 180), str_starts_with($res, 'error:'));
+            $this->answer(
+                $this->input['callback_id'],
+                mb_substr($res, 0, 180),
+                str_starts_with($res, 'error:') || str_starts_with($res, 'warning:')
+            );
         }
         $this->nodeWarp($id);
     }
@@ -2640,7 +2644,9 @@ public function applyUsers($json)
         // пользователей при любой своей правке, включая те, от которых конфиг
         // ноды не меняется (шаблон клиента, лимит трафика, описание) — рвать
         // из-за них соединения незачем.
-        $this->reloadSingbox($this->buildSingboxConfig($pac));
+        if (!$this->reloadSingbox($this->buildSingboxConfig($pac))) {
+            return 'error: sing-box config was not applied';
+        }
         return 'ok';
     }
 
