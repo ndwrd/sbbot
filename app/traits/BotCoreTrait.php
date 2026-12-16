@@ -292,13 +292,13 @@ public function action()
                 $this->nodeWarpAction($m[1], 'warpClientBody');
                 break;
             case preg_match('~^/nodeWarpRegister (\w+)$~', $this->input['callback'], $m):
-                $this->nodeWarpAction($m[1], 'warpRegisterNow');
+                $this->nodeWarpAction($m[1], 'warpRegisterText');
                 break;
             case preg_match('~^/nodeWarpKey (\w+)$~', $this->input['callback'], $m):
                 $this->nodeWarpKeyDialog($m[1]);
                 break;
             case preg_match('~^/nodeWarpReset (\w+)$~', $this->input['callback'], $m):
-                $this->nodeWarpAction($m[1], 'warpResetYes');
+                $this->nodeWarpAction($m[1], 'warpResetText');
                 break;
             case preg_match('~^/deleteAll (\w+)$~', $this->input['callback'], $m):
                 $this->deleteAll($m[1]);
@@ -587,7 +587,7 @@ public function cron()
             'checkVersion', 'checkBackup', 'checkLogs', 'checkResetSingboxStats', 'checkCert',
             'singboxStatsUser', 'checkNodeProvisioning', 'checkNodeUpdating', 'checkNodeRestarting',
             'checkNodeCerts', 'checkNodeAutoCleanLogs', 'checkAppDownloadLinks',
-            'checkTgWebAddr', 'checkWarp',
+            'checkTgWebAddr',
         ];
         while (true) {
             // Граница единицы работы для кэша getPacConf(): внутри одного

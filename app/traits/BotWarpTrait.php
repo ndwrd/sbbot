@@ -8,8 +8,8 @@ trait BotWarpTrait
 // аккаунт.
 const WARP_DIR = '/config/warp';
 
-// Регистрация/обновление аккаунта Cloudflare. Вызывается при старте бота и
-// из cron (checkWarp), поэтому главное — не долбить API Cloudflare.
+// Создание аккаунта Cloudflare вызывается только по явной команде регистрации.
+// Журнал сохраняет паузу между ручными повторами после ошибки API.
 //
 // Три уровня защиты:
 //   1. Готовый профиль → ничего не делаем вовсе. Это нормальное состояние,
@@ -18,9 +18,8 @@ const WARP_DIR = '/config/warp';
 //      60 → 180): без этого cron каждые 10 секунд регистрировал бы заново и
 //      ловил 429 вместо того, чтобы подождать.
 //   3. Ограничение на количество попыток без ручного вмешательства:
-//      после 5 неудач подряд автоматика замолкает (state = 'parked') и ждёт
-//      make warp-reset. Cloudflare rate-limit'ит регистрации, и молотить его
-//      в фоне бессмысленно.
+//      после 5 неудач подряд повторы блокируются до сброса аккаунта. Cloudflare
+//      rate-limit'ит регистрации, поэтому автоматических повторов нет.
 //
 // Состояние — /config/warp/state.json: attempts, nextTry, lastError,
 // parked. Не в pac: это диагностика, а не настройки.
@@ -90,7 +89,10 @@ protected function warpRegister(array $journal): array
         // wgcf register на существующем аккаунте падает.
         if (!is_file("$dir/wgcf-account.toml")) {
             $out = $this->warpExec($env . 'wgcf register --accept-tos 2>&1');
-            if (!is_file("$dir/wgcf-account.toml")) {
+            if (!$this->warpExecOk($out) || !is_file("$dir/wgcf-account.toml")) {
+                // Не оставляем частичный account.toml после 429/ошибки:
+                // иначе следующий ручной запуск пропустит register.
+                @unlink("$dir/wgcf-account.toml");
                 return ['ok' => false, 'action' => 'register', 'reason' => $this->warpShortError($out)];
             }
         }
@@ -99,6 +101,7 @@ protected function warpRegister(array $journal): array
             if (!$this->warpExecOk($out)) {
                 // Ключ не применился — профиль всё равно генерируем: WARP без
                 // плюса работает, а терять регистрацию из-за лицензии нельзя.
+                $warning = 'WARP+ update failed: ' . $this->warpShortError($out);
                 $this->slowLog('warp: wgcf update (license) failed: ' . $this->warpShortError($out));
             }
         }
@@ -110,7 +113,7 @@ protected function warpRegister(array $journal): array
         if (!is_file("$dir/wgcf-profile-v4.conf")) {
             return ['ok' => false, 'action' => 'v4', 'reason' => 'cannot build IPv4-only profile'];
         }
-        return ['ok' => true, 'action' => 'registered', 'reason' => ''];
+        return ['ok' => true, 'action' => 'registered', 'reason' => '', 'warning' => $warning ?? ''];
     }
 
 // wgcf в образе php: таймаут и защита от «завис на TLS». Команду обязательно
@@ -128,7 +131,7 @@ protected function warpExecOk(string $out): bool
     {
         // wgcf не всегда заполняет exit-код при ошибке API, поэтому смотрим и
         // на текст: успешный update печатает "Successfully updated account".
-        return !preg_match('~error|failed|429|403|traceback|panic~i', $out);
+        return !preg_match('~error|failed|429|403|too many requests|rate.?limit|traceback|panic~i', $out);
     }
 
 protected function warpShortError(string $out): string
@@ -250,24 +253,6 @@ public function warpMenuStatus()
         ];
     }
 
-// Сторожевой таймер серверного WARP. Теперь он отвечает только за одно:
-// убедиться, что аккаунт Cloudflare существует. Туннель поднимает сам
-// sing-box внутри sbx — отдельного контейнера, который мог бы «не стартовать»,
-// больше нет, поэтому и рестартов по healthcheck не нужно.
-//
-// Регистрация защищена от долбёжки API: warpEnsureProfile() сама решает,
-// пора ли пробовать (профиль есть → ничего; недавняя неудача → ждём;
-// 5 неудач → parked до make warp-reset).
-public function checkWarp()
-    {
-        // warpoff из старых бэкапов больше не существует, но ключ мог
-        // остаться в pac у обновлённой установки — просто игнорируем его и
-        // убираем при следующей записи конфига (singboxUpdateRules).
-        if (!is_file(self::WARP_DIR . '/wgcf-profile-v4.conf')) {
-            $this->warpEnsureProfile();
-        }
-    }
-
 // Ключ WARP+ для серверного туннеля:
 //   docker compose exec -T php php console.php warpKey <ключ>
 //   make warp-key KEY=<ключ>
@@ -296,18 +281,20 @@ public function warpKey($key = '')
             $this->singboxUpdateRules();
             return 'warp+ key removed (Cloudflare account keeps its license)';
         }
-        // Принудительно: профиль есть, но лицензию надо применить заново,
-        // поэтому обходим проверку «профиль уже есть».
+        // Применяем ключ только к существующему аккаунту. Ввод ключа не должен
+        // создавать новый аккаунт при отсутствующем профиле.
+        if (!is_file(self::WARP_DIR . '/wgcf-account.toml')) {
+            return 'warp+ key saved; press register account to create the account';
+        }
         $r = $this->warpEnsureProfile(true);
         if (!$r['ok']) {
             return 'warp+ key saved, but profile update failed: ' . $r['reason'];
         }
-        return 'warp+ key applied, profile regenerated';
+        return 'warp+ key applied, profile regenerated' . (!empty($r['warning']) ? '; ' . $r['warning'] : '');
     }
 
-// Полный сброс аккаунта: удалить каталог (account + профиль + журнал) и
-// зарегистрироваться заново. Единственный путь, который стирает аккаунт —
-// make reset/dv его больше не трогают.
+// Сброс очищает account/profile/state. Повторная регистрация остаётся отдельным
+// явным действием через кнопку «Зарегистрировать аккаунт».
 public function warpReset()
     {
         foreach (glob(self::WARP_DIR . '/*') ?: [] as $f) {
@@ -315,10 +302,8 @@ public function warpReset()
                 @unlink($f);
             }
         }
-        $r = $this->warpEnsureProfile(true);
-        return $r['ok']
-            ? 'warp account reset: ' . $r['action']
-            : 'warp account reset failed: ' . $r['reason'];
+        $this->singboxUpdateRules();
+        return 'warp account reset; press register account to create a new profile';
     }
 
 // Диагностический экран WARP. Меню в боте убрано, роуты /warp, /warpPlus и
@@ -394,13 +379,14 @@ public function warp()
         );
     }
 
-// Готовый клиентский outbound WARP с detour через VLESS. Для случая «весь
+// Готовый клиентский endpoint WARP с detour через VLESS. Для случая «весь
 // трафик клиента — в WARP, но до сервера по своему протоколу»: клиент идёт
 // vless/ws на сервер и уже оттуда — в Cloudflare. Так WARP видит адрес
 // сервера, а не клиента.
 //
-// Возвращает JSON-объект (его вставляют в свой шаблон в outbounds), плюс
-// подсказку с готовым правилом «весь трафик → этот outbound».
+// Возвращает JSON-объект для endpoints клиентского конфига. Тег endpoint
+// повторяет тег vless-outbound с заменой |Vless на |Warp (🇷🇺RU|Vless →
+// 🇷🇺RU|Warp), иначе два разных объекта получили бы один тег.
 //
 // ВАЖНО: используется ТОТ ЖЕ серверный аккаунт wgcf. Пока на сервере тоже
 // поднят WARP, оба сеанса идут с одного ключа и перебивают друг другу
@@ -415,28 +401,28 @@ public function warpClientOutbound(string $detour = ''): string
         if ($ep === null) {
             return "error: WARP profile is missing (run make warp-reset)";
         }
+        $detour = trim($detour);
         // detour обязателен: без него это был бы обычный WARP-выход прямо с
         // клиентского IP, то есть не то, что просили. Подставляем тег из
         // аргумента либо подсказку-заглушку.
         $ep['detour'] = $detour !== '' ? $detour : 'REPLACE_WITH_VLESS_TAG';
+        // Тег endpoint'а обязан соответствовать тегу vless-outbound в том же
+        // конфиге, но не совпадать с ним: {тег}|Vless → {тег}|Warp.
+        $ep['tag'] = $detour !== ''
+            ? (str_contains($detour, '|') ? substr($detour, 0, strrpos($detour, '|')) . '|Warp' : $detour . '|Warp')
+            : 'warp';
 
         $outbound = json_encode($ep, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-        // В правиле поле называется inbound (не inbounds) — проверил
-        // sing-box check: "unknown field \"inbounds\"" роняет весь конфиг.
-        $rule     = json_encode([
-            'inbound'  => ['mixed-in'],
-            'outbound' => 'warp',
-        ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+        $example  = $detour !== '' ? $detour : 'укажи тег своего vless-outbound';
+        $warpTag  = $detour !== '' ? $ep['tag'] : 'warp';
 
         return implode("\n", [
-            'Outbound (вставь в "outbounds" своего конфига):',
+            'Endpoint (вставь в "endpoints" своего конфига):',
             $outbound,
             '',
-            'Правило «весь трафик в WARP» (в "route.rules"):',
-            $rule,
-            '',
             'detour: ' . ($detour !== '' ? $detour : 'подставь тег своего vless-outbound'),
-            'Поле detour должно совпадать с "tag" твоего vless-outbound в этом же конфиге.',
+            'wireguard tag должен соответствовать tag vless-outbound в этом же конфиге:',
+            "detour: {$example} → tag: {$warpTag}",
         ]);
     }
 
@@ -448,7 +434,9 @@ public function warpRegisterNow()
         $r = $this->warpEnsureProfile();
         $this->answer(
             $this->input['callback_id'],
-            $r['ok'] ? $this->i18n('warp register ok') : mb_substr($r['reason'], 0, 180),
+            $r['ok']
+                ? $this->i18n('warp register ok') . (!empty($r['warning']) ? '; ' . $r['warning'] : '')
+                : mb_substr($r['reason'], 0, 180),
             !$r['ok']
         );
         $this->warpMenu();
@@ -459,7 +447,16 @@ public function warpRegisterNow()
 public function warpRegisterText(): string
     {
         $r = $this->warpEnsureProfile();
-        return $r['ok'] ? 'registered' : 'error: ' . $r['reason'];
+        return $r['ok']
+            ? 'registered' . (!empty($r['warning']) ? '; ' . $r['warning'] : '')
+            : 'error: ' . $r['reason'];
+    }
+
+// Методы для console.php на нодах возвращают результат вместо попытки
+// отвечать в Telegram из процесса, у которого нет chat/callback_id.
+public function warpResetText(): string
+    {
+        return $this->warpReset();
     }
 
 // Тело клиентского конфига без отправки — для console.php на ноде.
@@ -491,7 +488,7 @@ public function warpResetAsk()
 public function warpResetYes()
     {
         $r = $this->warpReset();
-        $this->answer($this->input['callback_id'], mb_substr($r, 0, 180), true);
+        $this->answer($this->input['callback_id'], mb_substr($r, 0, 180));
         $this->warpMenu();
     }
 
