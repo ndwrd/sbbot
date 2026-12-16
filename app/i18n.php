@@ -25,6 +25,46 @@ $i = [
         'en' => 'Back',
         'ru' => 'Назад',
     ],
+    'warp tunnel'          => [
+        'en' => 'Tunnel',
+        'ru' => 'Туннель',
+    ],
+    'warp account'         => [
+        'en' => 'Account',
+        'ru' => 'Аккаунт',
+    ],
+    'warp client config'   => [
+        'en' => 'Client config',
+        'ru' => 'Конфиг для клиента',
+    ],
+    'warp register'        => [
+        'en' => 'Register account',
+        'ru' => 'Зарегистрировать аккаунт',
+    ],
+    'warp register ok'     => [
+        'en' => 'registered',
+        'ru' => 'зарегистрирован',
+    ],
+    'warp key'             => [
+        'en' => 'WARP+ key',
+        'ru' => 'Ключ WARP+',
+    ],
+    'warp reset'           => [
+        'en' => 'Reset account',
+        'ru' => 'Сбросить аккаунт',
+    ],
+    'warp reset ask'       => [
+        'en' => 'Delete the WARP account and register a new one? Registration is rate-limited by Cloudflare, so this is not always instant.',
+        'ru' => 'Удалить аккаунт WARP и зарегистрировать новый? Регистрация ограничена Cloudflare по частоте, поэтому получится не всегда и не сразу.',
+    ],
+    'warp status unknown'  => [
+        'en' => 'status unknown',
+        'ru' => 'статус неизвестен',
+    ],
+    'warp list'            => [
+        'en' => 'Warp list entries',
+        'ru' => 'Записей в списке warp',
+    ],
     'import'               => [
         'en' => 'Restore',
         'ru' => 'Восстановить',

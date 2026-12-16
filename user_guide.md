@@ -421,7 +421,6 @@ userspace-стек), отдельного контейнера `wp` больше
 `/offWarp`) больше не действуют, состояние меняется только командами.
 
 Ключ WARP+ для серверного туннеля задаётся на сервере (меню WARP в боте нет):
-
 ```bash
 cd ~/sbbot && make warp-key KEY=xxxxxxxxxxxxxxxxxxxxxxxxxx
 ```
@@ -430,6 +429,40 @@ cd ~/sbbot && make warp-key KEY=xxxxxxxxxxxxxxxxxxxxxxxxxx
 перезапускать контейнеры не нужно. Пустой ключ (`make warp-key KEY=`) убирает
 его из конфигурации; сам аккаунт Cloudflare остаётся с прежним ключом — снять
 WARP+ у уже зарегистрированного аккаунта через wgcf нельзя.
+
+### WARP на клиенте: `make warp-client`
+
+Если нужен клиентский конфиг, где **весь трафик идёт в WARP**, но до сервера —
+по вашему протоколу (клиент → vless → сервер → Cloudflare), бот печатает
+готовый outbound:
+
+```bash
+cd ~/sbbot && make warp-client DETOUR='RU|Vless'
+```
+
+`DETOUR` — тег вашего vless-outbound в клиентском конфиге; поле `detour`
+должно совпадать с ним. Вывод — объект для `outbounds` плюс правило для
+`route.rules`:
+
+```json
+"endpoints": [{
+  "type": "wireguard", "tag": "warp", "mtu": 1280,
+  "address": ["172.16.0.2/32"], "private_key": "…",
+  "peers": [{ "address": "162.159.192.1", "port": 2408, "public_key": "…",
+              "allowed_ips": ["0.0.0.0/0"], "persistent_keepalive_interval": 25 }],
+  "detour": "RU|Vless"
+}]
+```
+
+`detour` на wireguard-endpoint — штатная возможность sing-box (проверено
+`sing-box check`); единственное ограничение — `listen_port` и `detour`
+одновременно нельзя, в клиентском конфиге `listen_port` не нужен.
+
+**Важно:** используется тот же серверный аккаунт wgcf. Если на сервере в этот
+момент тоже поднят WARP, оба сеанса идут с одного ключа и перебивают друг
+другу source-порт — handshake может флапать. Для стабильного клиентского
+туннеля либо не держите серверный WARP, либо заведите отдельный аккаунт
+(см. `todo.todo`).
 
 **Аккаунт WARP** (файлы `config/warp/wgcf-account.toml`, профили и журнал)
 регистрируется автоматически при первом старте, если профиля нет. Регистрация

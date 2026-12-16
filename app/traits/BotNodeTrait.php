@@ -289,17 +289,24 @@ public function nodeMenu($id)
                     'callback_data' => "/nodeDomains $id",
                 ],
             ],
+            // Протоколы — одной строкой, как в главном меню Бота. Warp у ноды
+            // свой: отдельный endpoint в её собственном sing-box, со своим
+            // аккаунтом wgcf (см. warpMenu()).
             [
                 [
                     'text'          => $this->i18n('telegram proxy'),
                     'callback_data' => "/nodeMtproto $id",
                 ],
                 [
-                    'text'          => $this->i18n('stats'),
-                    'callback_data' => "/nodeStats $id",
+                    'text'          => $this->i18n('warp'),
+                    'callback_data' => "/nodeWarp $id",
                 ],
             ],
             [
+                [
+                    'text'          => $this->i18n('stats'),
+                    'callback_data' => "/nodeStats $id",
+                ],
                 [
                     'text'          => $this->i18n('logs'),
                     'callback_data' => "/nodeLogs $id",
@@ -353,9 +360,92 @@ public function nodeMenu($id)
         $this->update($this->input['chat'], $this->input['message_id'], implode("\n", $text), $data);
     }
 
-// Порт SSH уже добавленной ноды. Бот его только запоминает: сам sshd на ноде
-// переносят руками — сначала там, потом здесь. После сохранения сразу
-// проверяем связь по новому порту и говорим, отвечает ли нода.
+// WARP на ноде: ТО ЖЕ меню, что у Бота. Текст и набор кнопок формирует сама
+// нода (warpMenuData() через console-мост), здесь только:
+//   - заменяем callback_data на node-роуты: действия должны выполняться на
+//     ноде, а не на главном;
+//   - если нода недоступна, показываем карточку-заглушку с локальным
+//     состоянием (warplist из pac ноды) и кнопкой синхронизации.
+public function nodeWarp($id)
+    {
+        $node = $this->getNode($id);
+        if (empty($node)) {
+            return;
+        }
+        $d = $this->nodeConsole($node['ip'], 'warpMenuData');
+
+        if (!is_array($d) || empty($d['text'])) {
+            // Нода не ответила: то же, что видит админ в nodes_status.json.
+            $cached = ($this->readJsonLocked('/config/nodes_status.json') ?: [])[$id]['services'] ?? null;
+            $text[] = "Menu -> " . $this->i18n('nodes') . " -> {$node['label']} -> " . $this->i18n('warp');
+            $text[] = '';
+            $text[] = '<b>' . $this->i18n('warp tunnel') . '</b>';
+            $text[] = is_array($cached) && array_key_exists('warp', $cached)
+                ? 'Status: ' . (!empty($cached['warp']) ? 'on' : 'off')
+                : $this->i18n('node offline') . ' — ' . $this->i18n('warp status unknown');
+            $text[] = $this->i18n('warp list') . ': <code>'
+                . count(array_filter((array) ($node['warplist'] ?? []))) . '</code>';
+            $data = [
+                [[
+                    'text'          => $this->i18n('sync users'),
+                    'callback_data' => "/nodeSyncUsers $id",
+                ]],
+                [[
+                    'text'          => $this->i18n('back'),
+                    'callback_data' => "/nodeMenu $id",
+                ]],
+            ];
+            $this->update($this->input['chat'], $this->input['message_id'], implode("\n", $text), $data);
+            return;
+        }
+
+        // Кнопки ноды: те же подписи, что у Бота, но действия — на ноде.
+        $map = [
+            '/warpRegister'    => "/nodeWarpRegister $id",
+            '/warpClient'      => "/nodeWarpClient $id",
+            '/warpKeyAsk'      => "/nodeWarpKey $id",
+            '/warpResetAsk'    => "/nodeWarpReset $id",
+            '/warpResetYes'    => "/nodeWarpReset $id",
+        ];
+        foreach ($d['data'] as $r => $row) {
+            foreach ($row as $c => $btn) {
+                $cb = (string) ($btn['callback_data'] ?? '');
+                if (isset($map[$cb])) {
+                    $d['data'][$r][$c]['callback_data'] = $map[$cb];
+                } elseif ($cb === '/menu') {
+                    $d['data'][$r][$c]['callback_data'] = "/nodeMenu $id";
+                }
+            }
+        }
+        $this->update($this->input['chat'], $this->input['message_id'], $d['text'], $d['data'] ?: false);
+    }
+
+// Выполнить действие WARP на ноде и показать результат админу. Клиентский
+// конфиг содержит приватный ключ, поэтому уходит отдельным сообщением; ошибки
+// и короткие ответы — всплывашкой, чтобы не засорять переписку.
+public function nodeWarpAction($id, $method)
+    {
+        $node = $this->getNode($id);
+        if (empty($node)) {
+            return;
+        }
+        $res = (string) $this->nodeConsole($node['ip'], $method);
+        $res = trim($res);
+        if ($res === '') {
+            $this->answer($this->input['callback_id'], $this->i18n('node offline'), true);
+            return;
+        }
+        if ($method === 'warpClientBody') {
+            if (str_starts_with($res, 'error:')) {
+                $this->answer($this->input['callback_id'], mb_substr($res, 0, 180), true);
+                return;
+            }
+            $this->send($this->input['chat'], "<pre>" . htmlspecialchars($res, ENT_NOQUOTES) . "</pre>");
+        } else {
+            $this->answer($this->input['callback_id'], mb_substr($res, 0, 180), str_starts_with($res, 'error:'));
+        }
+        $this->nodeWarp($id);
+    }
 public function nodeSshPortDialog($id)
     {
         $node = $this->getNode($id);

@@ -76,6 +76,8 @@ warp: # диагностика серверного WARP: проба через 
 	docker compose exec -T php php console.php warp
 warp-key: # ключ WARP+ для серверного туннеля: make warp-key KEY=xxx (пусто — снять)
 	docker compose exec -T php php console.php warpKey "$(KEY)"
+warp-client: # готовый клиентский wireguard-outbound с detour: make warp-client DETOUR=тег
+	docker compose exec -T php php console.php warpClientOutbound "$(DETOUR)"
 warp-reset: # удалить аккаунт WARP и зарегистрироваться заново (единственный путь)
 	rm -rf ./config/warp
 	docker compose exec -T php php console.php warpReset

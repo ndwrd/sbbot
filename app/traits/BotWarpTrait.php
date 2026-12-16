@@ -388,4 +388,271 @@ public function warp()
             $data ?: false,
         );
     }
+
+// Готовый клиентский outbound WARP с detour через VLESS. Для случая «весь
+// трафик клиента — в WARP, но до сервера по своему протоколу»: клиент идёт
+// vless/ws на сервер и уже оттуда — в Cloudflare. Так WARP видит адрес
+// сервера, а не клиента.
+//
+// Возвращает JSON-объект (его вставляют в свой шаблон в outbounds), плюс
+// подсказку с готовым правилом «весь трафик → этот outbound».
+//
+// ВАЖНО: используется ТОТ ЖЕ серверный аккаунт wgcf. Пока на сервере тоже
+// поднят WARP, оба сеанса идут с одного ключа и перебивают друг другу
+// source-порт — handshake может флапать. Если нужен стабильный клиентский
+// туннель, серверный WARP лучше не держать в этот момент (или завести
+// отдельный аккаунт — см. todo.todo).
+//
+// console.php зовёт без чата: печатаем текст в stdout.
+public function warpClientOutbound(string $detour = ''): string
+    {
+        $ep = $this->warpEndpoint();
+        if ($ep === null) {
+            return "error: WARP profile is missing (run make warp-reset)";
+        }
+        // detour обязателен: без него это был бы обычный WARP-выход прямо с
+        // клиентского IP, то есть не то, что просили. Подставляем тег из
+        // аргумента либо подсказку-заглушку.
+        $ep['detour'] = $detour !== '' ? $detour : 'REPLACE_WITH_VLESS_TAG';
+
+        $outbound = json_encode($ep, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        // В правиле поле называется inbound (не inbounds) — проверил
+        // sing-box check: "unknown field \"inbounds\"" роняет весь конфиг.
+        $rule     = json_encode([
+            'inbound'  => ['mixed-in'],
+            'outbound' => 'warp',
+        ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+
+        return implode("\n", [
+            'Outbound (вставь в "outbounds" своего конфига):',
+            $outbound,
+            '',
+            'Правило «весь трафик в WARP» (в "route.rules"):',
+            $rule,
+            '',
+            'detour: ' . ($detour !== '' ? $detour : 'подставь тег своего vless-outbound'),
+            'Поле detour должно совпадать с "tag" твоего vless-outbound в этом же конфиге.',
+        ]);
+    }
+
+// Регистрация аккаунта по кнопке (когда профиля нет). Отличается от
+// make warp-reset тем, что не удаляет каталог: если аккаунт уже есть, но
+// профиль не сгенерировался, это чинит именно профиль.
+public function warpRegisterNow()
+    {
+        $r = $this->warpEnsureProfile();
+        $this->answer(
+            $this->input['callback_id'],
+            $r['ok'] ? $this->i18n('warp register ok') : mb_substr($r['reason'], 0, 180),
+            !$r['ok']
+        );
+        $this->warpMenu();
+    }
+
+// То же без Telegram-вызовов — для console.php на ноде: main забирает строку
+// и сам показывает её админу.
+public function warpRegisterText(): string
+    {
+        $r = $this->warpEnsureProfile();
+        return $r['ok'] ? 'registered' : 'error: ' . $r['reason'];
+    }
+
+// Тело клиентского конфига без отправки — для console.php на ноде.
+public function warpClientBody(): string
+    {
+        return $this->warpClientOutbound($this->warpOwnVlessTag());
+    }
+
+// Подтверждение сброса: удаление каталога аккаунта — необратимая операция
+// (перерегистрация упирается в rate-limit Cloudflare), поэтому отдельный шаг.
+public function warpResetAsk()
+    {
+        $text = $this->i18n('warp reset ask');
+        $data = [
+            [
+                [
+                    'text'          => $this->i18n('yes'),
+                    'callback_data' => "/warpResetYes",
+                ],
+                [
+                    'text'          => $this->i18n('no'),
+                    'callback_data' => "/warpMenu",
+                ],
+            ],
+        ];
+        $this->update($this->input['chat'], $this->input['message_id'], $text, $data);
+    }
+
+public function warpResetYes()
+    {
+        $r = $this->warpReset();
+        $this->answer($this->input['callback_id'], mb_substr($r, 0, 180), true);
+        $this->warpMenu();
+    }
+
+// Ввод ключа WARP+ в чате. warpPlus() уже есть (кнопка из старых сообщений),
+// но там no-chat ветка не предусмотрена, поэтому вход отдельный: спрашиваем
+// ключ и передаём в warpKey().
+public function warpKeyAsk()
+    {
+        $r = $this->send(
+            $this->input['chat'],
+            "@{$this->input['username']} enter WARP+ key (0 to remove)",
+            $this->input['message_id'],
+            reply: 'enter WARP+ key',
+        );
+        $_SESSION['reply'][$r['result']['message_id']] = [
+            'start_message'  => $this->input['message_id'],
+            'start_callback' => $this->input['callback_id'],
+            'callback'       => 'warpKeySave',
+            'args'           => [],
+        ];
+    }
+
+public function warpKeySave($key)
+    {
+        $key = trim((string) $key);
+        $res = $this->warpKey($key === '0' ? '' : $key);
+        $this->send($this->input['chat'], $res);
+        sleep(1);
+        $this->warpMenu();
+    }
+
+// ── Раздел «Warp»: одинаковый на Боте и ноде ────────────────────────────────
+//
+// Тело экрана и набор кнопок одни и те же — разница только в источнике данных:
+// на Боте всё локально, на ноде через console.php (см. nodeWarp()). Кнопка
+// «Зарегистрировать аккаунт» появляется только когда профиля нет: повторная
+// регистрация при живом профиле бессмысленна, а лимит Cloudflare не бесконечен.
+public function warpMenu()
+    {
+        $d = $this->warpMenuData();
+        $this->update(
+            $this->input['chat'],
+            $this->input['message_id'],
+            $d['text'],
+            $d['data'] ?: false,
+        );
+    }
+
+// Текст и кнопки раздела. Вынесено отдельно, чтобы нода отдавала их через
+// console.php как есть (текст + callback_data), не дублируя верстку.
+public function warpMenuData(): array
+    {
+        $p     = $this->getPacConf();
+        $trace = $this->warpProbe();
+        $state = 'off';
+        if ($trace !== '') {
+            preg_match('~warp=(\w+)~', $trace, $m);
+            $state = trim($m[1] ?? '') ?: 'off';
+        }
+        $journal    = $this->warpJournal();
+        $hasProfile = $this->warpProfile() !== '';
+
+        $text[] = "Menu -> " . $this->i18n('warp');
+        $text[] = '';
+        $text[] = '<b>' . $this->i18n('warp tunnel') . '</b>';
+        $text[] = 'Status: ' . ($state === 'off' ? 'off' : $state);
+        if ($trace !== '') {
+            foreach (['ip', 'loc'] as $f) {
+                if (preg_match('~^' . $f . '=(\S+)~m', $trace, $mm)) {
+                    $text[] = "{$f}: <code>{$mm[1]}</code>";
+                }
+            }
+        }
+        // Endpoint — публичный адрес Cloudflare, не секрет.
+        $profile = $this->warpProfile();
+        if (preg_match('~^Endpoint\s*=\s*(\S+)~m', $profile, $mm)) {
+            $text[] = "endpoint: <code>{$mm[1]}</code>";
+        }
+        $ep = $this->warpEndpoint();
+        if ($ep !== null) {
+            $text[] = 'mtu: <code>' . ($ep['mtu'] ?? 1280) . '</code> · keepalive: <code>'
+                . ($ep['peers'][0]['persistent_keepalive_interval'] ?? 25) . '</code>';
+        }
+
+        $text[] = '';
+        $text[] = '<b>' . $this->i18n('warp account') . '</b>';
+        if ($hasProfile) {
+            $text[] = 'profile: <code>ok</code>';
+        } else {
+            $text[] = 'profile: <code>missing</code>';
+            if (!empty($journal['parked'])) {
+                $text[] = 'registration: <code>stopped after 5 failed attempts</code>';
+            } elseif (!empty($journal['nextTry'])) {
+                $text[] = 'retry: <code>' . date('H:i:s', (int) $journal['nextTry']) . '</code>';
+            }
+            if (!empty($journal['lastError'])) {
+                $text[] = 'last error: <code>' . htmlspecialchars((string) $journal['lastError']) . '</code>';
+            }
+        }
+        $key    = trim((string) ($p['warp'] ?? ''));
+        $text[] = 'key: <code>' . ($key === '' ? 'not set' : 'set (…' . substr($key, -4) . ')') . '</code>';
+
+        // Порядок кнопок: регистрация (только без профиля) → конфиг → ключ/сброс.
+        $data = [];
+        if (!$hasProfile) {
+            $data[] = [[
+                'text'          => $this->i18n('warp register'),
+                'callback_data' => "/warpRegister",
+            ]];
+        }
+        $data[] = [[
+            'text'          => $this->i18n('warp client config'),
+            'callback_data' => "/warpClient",
+        ]];
+        $data[] = [
+            [
+                'text'          => $this->i18n('warp key'),
+                'callback_data' => '/warpKeyAsk',
+            ],
+            [
+                'text'          => $this->i18n('warp reset'),
+                'callback_data' => "/warpResetAsk",
+            ],
+        ];
+        $data[] = [[
+            'text'          => $this->i18n('back'),
+            'callback_data' => "/menu",
+        ]];
+
+        return ['text' => implode("\n", $text ?: ['...']), 'data' => $data];
+    }
+
+// «Конфиг для клиента»: сразу JSON, без промежуточного выбора пользователя.
+// detour — тег vless-outbound ЭТОГО сервера (Бота или ноды), тот же, что в
+// подписке: {флаг}{гео}|Vless. Выбор сервера был бы ложным: endpoint всё равно
+// берётся из профиля того сервера, где нажата кнопка, а профили у Бота и нод
+// разные (см. todo.todo про отдельные клиентские аккаунты).
+//
+// JSON содержит приватный ключ, поэтому уходит отдельным сообщением в чат
+// админа, а не вместе с экраном раздела.
+public function warpClientConfig()
+    {
+        $tag  = $this->warpOwnVlessTag();
+        $body = $this->warpClientOutbound($tag);
+        if (str_starts_with($body, 'error:')) {
+            $this->answer($this->input['callback_id'], $body, true);
+            return;
+        }
+        // <pre> — чтобы JSON копировался одним тапом. ENT_NOQUOTES: кавычки в
+        // JSON должны остаться как есть, а & и < экранируются.
+        $this->send(
+            $this->input['chat'],
+            "<pre>" . htmlspecialchars($body, ENT_NOQUOTES) . "</pre>"
+        );
+    }
+
+// Тег vless-outbound'а этого сервера в клиентской подписке. Собирается так же,
+// как correctSingOriginTags(): «{флаг}{гео}|Vless». Для ноды — её geoTag, для
+// Бота — ensureMainGeoTag().
+public function warpOwnVlessTag(): string
+    {
+        $pac = $this->getPacConf();
+        $geo = trim((string) ($pac['geoTag'] ?? ''));
+        if ($geo === '') {
+            $geo = $this->ensureMainGeoTag();
+        }
+        return $this->countryFlag(preg_replace('~\d+$~', '', $geo)) . $geo . '|Vless';
+    }
 }

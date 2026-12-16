@@ -184,6 +184,9 @@ public function action()
             case preg_match('~^/nodeStats (\w+)$~', $this->input['callback'], $m):
                 $this->nodeStats($m[1]);
                 break;
+            case preg_match('~^/nodeWarp (\w+)$~', $this->input['callback'], $m):
+                $this->nodeWarp($m[1]);
+                break;
             case preg_match('~^/nodeResetStats (\w+)$~', $this->input['callback'], $m):
                 $this->nodeResetStats($m[1]);
                 break;
@@ -264,6 +267,44 @@ public function action()
                 break;
             case preg_match('~^/mtproto$~', $this->input['callback'], $m):
                 $this->mtproto();
+                break;
+            case preg_match('~^/warpMenu$~', $this->input['callback'], $m):
+                $this->warpMenu();
+                break;
+            case preg_match('~^/warpRegister$~', $this->input['callback'], $m):
+                $this->warpRegisterNow();
+                break;
+            case preg_match('~^/warpKeyAsk$~', $this->input['callback'], $m):
+                $this->warpKeyAsk();
+                break;
+            case preg_match('~^/warpResetAsk$~', $this->input['callback'], $m):
+                $this->warpResetAsk();
+                break;
+            case preg_match('~^/warpResetYes$~', $this->input['callback'], $m):
+                $this->warpResetYes();
+                break;
+            case preg_match('~^/warpClient$~', $this->input['callback'], $m):
+                $this->warpClientConfig();
+                break;
+            // У ноды раздел свой, но кнопки те же: конфиг, регистрация, ключ,
+            // сброс. Ведём их на ноду через console-мост (строки ниже).
+            case preg_match('~^/nodeWarpClient (\w+)$~', $this->input['callback'], $m):
+                $this->nodeWarpAction($m[1], 'warpClientBody');
+                break;
+            case preg_match('~^/nodeWarpRegister (\w+)$~', $this->input['callback'], $m):
+                $this->nodeWarpAction($m[1], 'warpRegisterNow');
+                break;
+            case preg_match('~^/nodeWarpKey (\w+)$~', $this->input['callback'], $m):
+                // Ввод ключа — это диалог в чате (вопрос → ответ), а он живёт
+                // в сессии главного. На ноде проще показать, как сделать по SSH.
+                $this->answer(
+                    $this->input['callback_id'],
+                    'on the node: cd ~/sbbot && make warp-key KEY=xxx',
+                    true
+                );
+                break;
+            case preg_match('~^/nodeWarpReset (\w+)$~', $this->input['callback'], $m):
+                $this->nodeWarpAction($m[1], 'warpResetYes');
                 break;
             case preg_match('~^/deleteAll (\w+)$~', $this->input['callback'], $m):
                 $this->deleteAll($m[1]);
@@ -1227,6 +1268,10 @@ public function menu($type = false, $arg = false, $return = false)
             [
                 'text'          => $this->i18n('telegram proxy'),
                 'callback_data' => "/mtproto",
+            ],
+            [
+                'text'          => $this->i18n('warp'),
+                'callback_data' => "/warpMenu",
             ],
         ];
         // Кнопка появляется насовсем после первой настройки dnstt — см.
