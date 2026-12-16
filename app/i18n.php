@@ -30,8 +30,8 @@ $i = [
         'ru' => 'Туннель',
     ],
     'warp account'         => [
-        'en' => 'Account',
-        'ru' => 'Аккаунт',
+        'en' => 'Profile',
+        'ru' => 'Профиль',
     ],
     'warp client config'   => [
         'en' => 'Client config',
@@ -46,8 +46,8 @@ $i = [
         'ru' => 'зарегистрирован',
     ],
     'warp key'             => [
-        'en' => 'WARP+ key',
-        'ru' => 'Ключ WARP+',
+        'en' => 'Warp+ key',
+        'ru' => 'Ключ Warp+',
     ],
     'enter warp key'       => [
         'en' => 'enter WARP+ key (0 to remove)',

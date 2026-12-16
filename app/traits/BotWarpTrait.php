@@ -564,30 +564,31 @@ public function warpMenuData(): array
         $text[] = '';
         $text[] = '<b>' . $this->i18n('warp tunnel') . '</b>';
         $text[] = 'Status: ' . ($state === 'off' ? 'off' : $state);
-        if ($trace !== '') {
-            foreach (['ip', 'loc'] as $f) {
-                if (preg_match('~^' . $f . '=(\S+)~m', $trace, $mm)) {
-                    $text[] = "{$f}: <code>{$mm[1]}</code>";
-                }
-            }
+        if ($trace !== '' && preg_match('~^ip=(\S+)~m', $trace, $mm)) {
+            $text[] = "IP: <code>{$mm[1]}</code>";
         }
-        // Endpoint — публичный адрес Cloudflare, не секрет.
+        // Endpoint из профиля содержит host:port. Показываем их отдельными
+        // строками, чтобы адрес было проще читать и копировать.
         $profile = $this->warpProfile();
-        if (preg_match('~^Endpoint\s*=\s*(\S+)~m', $profile, $mm)) {
-            $text[] = "endpoint: <code>{$mm[1]}</code>";
+        if (preg_match('~^Endpoint\s*=\s*(.+):(\d+)\s*$~m', $profile, $mm)) {
+            $text[] = 'Endpoint: <code>' . trim($mm[1], '[]') . '</code>';
+            $text[] = 'Port: <code>' . $mm[2] . '</code>';
+        } elseif (preg_match('~^Endpoint\s*=\s*(\S+)~m', $profile, $mm)) {
+            $text[] = "Endpoint: <code>{$mm[1]}</code>";
         }
         $ep = $this->warpEndpoint();
         if ($ep !== null) {
-            $text[] = 'mtu: <code>' . ($ep['mtu'] ?? 1280) . '</code> · keepalive: <code>'
+            $text[] = 'MTU: <code>' . ($ep['mtu'] ?? 1280) . '</code>';
+            $text[] = 'Keepalive: <code>'
                 . ($ep['peers'][0]['persistent_keepalive_interval'] ?? 25) . '</code>';
         }
 
         $text[] = '';
         $text[] = '<b>' . $this->i18n('warp account') . '</b>';
         if ($hasProfile) {
-            $text[] = 'profile: <code>ok</code>';
+            $text[] = 'Status: <code>ok</code>';
         } else {
-            $text[] = 'profile: <code>missing</code>';
+            $text[] = 'Status: <code>missing</code>';
             if (!empty($journal['parked'])) {
                 $text[] = 'registration: <code>stopped after 5 failed attempts</code>';
             } elseif (!empty($journal['nextTry'])) {
@@ -598,7 +599,9 @@ public function warpMenuData(): array
             }
         }
         $key    = trim((string) ($p['warp'] ?? ''));
-        $text[] = 'key: <code>' . ($key === '' ? 'not set' : 'set (…' . substr($key, -4) . ')') . '</code>';
+        $text[] = '';
+        $text[] = '<b>' . $this->i18n('warp key') . '</b>';
+        $text[] = '<code>' . ($key === '' ? 'not set' : 'set (…' . substr($key, -4) . ')') . '</code>';
 
         // Порядок кнопок: регистрация (только без профиля) → конфиг → ключ/сброс.
         $data = [];

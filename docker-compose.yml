@@ -211,6 +211,8 @@ services:
         networks:
             default:
                 ipv4_address: 10.10.0.15
+            internal:
+                ipv4_address: 10.10.1.15
         logging: *default-logging
         ulimits: *default-ulimits
         depends_on:
