@@ -134,15 +134,65 @@ switch (true) {
                             <script src="https://telegram.org/js/telegram-web-app.js"></script>
                         </head>
                         <body style="height:100%">
-                            <div id="jsoneditor" style="height:100%"></div>
+                            <!-- Переключатель режимов: tree (по умолчанию, как было)
+                                 и code — на телефоне дерево на 100 КБ конфига
+                                 тяжело, а code рисует один текстовый редактор.
+                                 Кнопки — обычные HTML над редактором: у JSONEditor
+                                 своего переключателя нет. -->
+                            <div id="modebar">
+                                <button type="button" id="mode-tree" class="active">Tree</button>
+                                <button type="button" id="mode-code">Code</button>
+                            </div>
+                            <div id="jsoneditor"></div>
+
+                            <style>
+                                html, body { height: 100%; margin: 0; }
+                                body { display: flex; flex-direction: column; }
+                                #modebar { flex: 0 0 auto; display: flex; gap: 6px; padding: 6px 8px;
+                                           background: #f5f5f5; border-bottom: 1px solid #ddd; }
+                                #modebar button { flex: 1; padding: 8px 0; border: 1px solid #ccc; border-radius: 6px;
+                                                  background: #fff; font-size: 14px; }
+                                #modebar button.active { background: #2a6df4; color: #fff; border-color: #2a6df4; }
+                                #jsoneditor { flex: 1 1 auto; min-height: 0; }
+                            </style>
 
                             <script>
                                 jQuery(function($) {
                                     var tg = window.Telegram.WebApp;
                                     const container = document.getElementById("jsoneditor")
-                                    const options = {}
+                                    // Режим помним между открытиями: на телефоне code
+                                    // удобнее, и каждый раз переключаться незачем.
+                                    let mode = 'tree';
+                                    try { mode = localStorage.getItem('sbbot_editor_mode') || 'tree'; } catch (e) {}
+                                    if (mode !== 'code') mode = 'tree';
+                                    const options = { mode: mode }
                                     const editor = new JSONEditor(container, options)
                                     editor.set({$t})
+                                    function setMode(m) {
+                                        if (editor.getMode() === m) {
+                                            $('#mode-tree').toggleClass('active', m === 'tree');
+                                            $('#mode-code').toggleClass('active', m === 'code');
+                                            return;
+                                        }
+                                        // При переключении code → tree JSONEditor парсит
+                                        // текст и бросает исключение на битом JSON.
+                                        // Проверяем заранее: редактор тогда не
+                                        // остаётся наполовину пересозданным.
+                                        if (m === 'tree') {
+                                            try { JSON.parse(editor.getText()); }
+                                            catch (err) {
+                                                tg.MainButton.setText('invalid JSON');
+                                                return;
+                                            }
+                                        }
+                                        editor.setMode(m);
+                                        try { localStorage.setItem('sbbot_editor_mode', m); } catch (e) {}
+                                        $('#mode-tree').toggleClass('active', m === 'tree');
+                                        $('#mode-code').toggleClass('active', m === 'code');
+                                    }
+                                    $('#mode-tree').on('click', () => setMode('tree'));
+                                    $('#mode-code').on('click', () => setMode('code'));
+                                    setMode(mode);
                                     tg.MainButton.show().setText('{$bot->i18n('save')}').onClick(function (e) {
                                         var self = this;
                                         $.ajax({
