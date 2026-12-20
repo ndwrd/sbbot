@@ -156,8 +156,19 @@ public function export()
                 $origin[$t] = $j;
             }
         }
+        // wgcf stores the account credentials and WireGuard private key in
+        // config/warp. Keep an explicit allowlist: this directory may later
+        // contain runtime files that should not be copied into an export.
+        $warp = [];
+        foreach (['wgcf-account.toml', 'wgcf-profile.conf', 'wgcf-profile-v4.conf', 'state.json'] as $name) {
+            $path = "/config/warp/$name";
+            if (is_file($path)) {
+                $warp[$name] = file_get_contents($path);
+            }
+        }
         $conf = [
             'pac'    => $this->getPacConf(),
+            'warp'   => $warp ?: false,
             'origin' => $origin ?: false,
             'ssl' => file_exists('/certs/cert_private') && preg_match('~BEGIN PRIVATE KEY~', file_get_contents('/certs/cert_private')) ? [
                 'private' => file_get_contents('/certs/cert_private'),
@@ -329,6 +340,28 @@ public function importFile($file = false)
                 foreach ($this->originConfigFiles() as $t) {
                     if (!empty($json['origin'][$t]) && is_array($json['origin'][$t])) {
                         file_put_contents("/config/$t.json", json_encode($json['origin'][$t], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+                    }
+                }
+            }
+            // Restore wgcf files before rebuilding sing-box: restartSingbox()
+            // reads the profile to generate its wireguard endpoint. The fixed
+            // filename allowlist prevents a user-supplied backup from writing
+            // outside config/warp. Old backups without this section keep the
+            // current profile untouched.
+            if (!empty($json['warp']) && is_array($json['warp'])) {
+                $out[] = 'update warp profile';
+                $this->update($this->input['chat'], $this->input['message_id'], implode("\n", $out));
+                $warpDir = '/config/warp';
+                if (!is_dir($warpDir)) {
+                    @mkdir($warpDir, 0700, true);
+                }
+                @chmod($warpDir, 0700);
+                foreach (['wgcf-account.toml', 'wgcf-profile.conf', 'wgcf-profile-v4.conf', 'state.json'] as $name) {
+                    if (isset($json['warp'][$name]) && is_string($json['warp'][$name])) {
+                        $path = "$warpDir/$name";
+                        if (file_put_contents($path, $json['warp'][$name], LOCK_EX) !== false) {
+                            @chmod($path, 0600);
+                        }
                     }
                 }
             }
