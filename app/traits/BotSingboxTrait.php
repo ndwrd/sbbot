@@ -1859,7 +1859,7 @@ public function users($page = 0)
                     'callback_data' => "/users " . ($page - 1 >= 0 ? $page - 1 : $all - 1),
                 ],
                 [
-                    'text'          => $page + 1,
+                    'text'          => ($page + 1) . "/$all",
                     'callback_data' => "/users $page",
                 ],
                 [

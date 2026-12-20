@@ -418,7 +418,7 @@ public function listPac($type, $page, $menu, $basename = false)
                         'callback_data' => "/$menu " . ($page - 1 >= 0 ? $page - 1 : $all - 1),
                     ],
                     [
-                        'text'          => $page + 1,
+                        'text'          => ($page + 1) . "/$all",
                         'callback_data' => "/$menu $page",
                     ],
                     [
