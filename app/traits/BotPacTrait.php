@@ -238,6 +238,9 @@ public function deleteYes($type)
             case 'processlist':
                 $this->xtlsprocess();
                 break;
+            case 'subnetlist':
+                $this->xtlssubnet();
+                break;
             case 'rulessetlist':
                 $this->xtlsrulesset();
                 break;
