@@ -523,7 +523,7 @@ public function applyupdatebot()
         // сообщения, а значит и message_id. Он и не нужен: update.sh шлёт свои
         // шаги тем же draft_id и берёт из /update/curl только chat_id, а
         // selfUpdate() без id просто отправит итог отдельным сообщением.
-        $this->sendDraft($this->input['from'], 1, 'update...');
+        $this->sendDraft($this->input['from'], 1, 'update');
         file_put_contents('/update/reload_message', "{$this->input['from']}:");
         file_put_contents('/update/key', $this->key);
         file_put_contents('/update/curl', json_encode([
