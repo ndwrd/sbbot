@@ -2487,7 +2487,7 @@ public function subscription($return = false)
         $c = $this->filterMainOutbounds($type, $c);
 
         // Ноды в подписку подмешиваются только для активного (не dormant
-        // Reality/xhttp) транспорта — там шаблон уже в финальном WS-виде, и
+        // Reality) транспорта — там шаблон уже в финальном WS-виде, и
         // есть повторяющийся набор протокольных outbound'ов, который можно
         // клонировать на сервер. $outbound остаётся тем же нейтральным тегом
         // группы/селектора, что и раньше — это НЕ тег конкретного сервера
@@ -2501,7 +2501,7 @@ public function subscription($return = false)
         // синхронизирована): раньше клиент получал его буквально — outbound с
         // таким тегом не существует, и конфиг отвергался целиком.
         $hasGeoPlaceholder = str_contains(json_encode($c, JSON_UNESCAPED_UNICODE), ':outbounds~');
-        $servers     = ((!empty($this->getNodes()) || $hasGeoPlaceholder) && !in_array($pac['transport'] ?? null, ['Reality', 'xhttp'], true)) ? $this->getSubscriptionServers() : [];
+        $servers     = ((!empty($this->getNodes()) || $hasGeoPlaceholder) && ($pac['transport'] ?? null) !== 'Reality') ? $this->getSubscriptionServers() : [];
         $multiServer = count($servers) > 1 || ($hasGeoPlaceholder && !empty($servers));
         // pac['outbound']/"Outbound name" убраны — sing-box и xray больше не
         // полагаются на этот алиас, у обоих в шаблоне фиксированный литерал
@@ -2511,8 +2511,8 @@ public function subscription($return = false)
         // очереди на такую же переделку. $outbound всегда равен 'proxy' (в
         // нижнем регистре — сеттера для pac['outbound'] больше нет), поэтому
         // для sing/xray-шаблонов (там тег "Proxy") ниже ничего не заменяет и
-        // $index не находится — это ок, $index нужен только дормант-веткам
-        // Reality/xhttp, которые сейчас не активны ни для одного из форматов.
+        // $index не находится — это ок, $index нужен только дормант-ветке
+        // Reality, которая сейчас не активна ни для одного из форматов.
         $outbound = ($pac['outbound'] ?? null) ?: 'proxy';
         $c = json_decode($this->replaceTags(json_encode($c), [
             '~outbound~' => $outbound,
@@ -2538,174 +2538,72 @@ public function subscription($return = false)
             case 's':
                 // Как и у sing-box-шаблона: xray.json уже в финальном WS-виде для
                 // единственного реально используемого сейчас транспорта — uuid/domain/
-                // ~wspath~ заполнит общий replaceTags() ниже. Reality/xhttp — дормант-
-                // задел (см. buildSingboxConfig()), сами достраивают всё с нуля, раз
+                // ~wspath~ заполнит общий replaceTags() ниже. Reality — дормант-
+                // задел (см. buildSingboxConfig()), сам достраивает всё с нуля, раз
                 // шаблон больше не несёт realitySettings/mux по умолчанию.
-                if (in_array($pac['transport'] ?? null, ['Reality', 'xhttp'])) {
+                if (($pac['transport'] ?? null) === 'Reality') {
                     $c['outbounds'][$index]['settings']['vnext'][0]['address']  = '~domain~';
                     $c['outbounds'][$index]['settings']['vnext'][0]['users'][0] = [
                         'id'         => '~uid~',
                         'encryption' => 'none',
+                        'flow'       => 'xtls-rprx-vision',
                     ];
-                    switch ($pac['transport'] ?? null) {
-                        case 'Reality':
-                            $c['outbounds'][$index]['settings']['vnext'][0]['users'][0]["flow"] = "xtls-rprx-vision";
-                            $c['outbounds'][$index]['streamSettings']                           = [
-                                "network"         => "tcp",
-                                "security"        => "reality",
-                                "realitySettings" => [
-                                    "serverName"  => '~server_name~',
-                                    "fingerprint" => 'chrome',
-                                    "publicKey"   => '~public_key~',
-                                    "shortId"     => '~short_id~',
-                                ]
-                            ];
-                            $c['outbounds'][$index]['mux'] = [
-                                "enabled"     => false,
-                                "concurrency" => -1
-                            ];
-                            break;
-                        case 'xhttp':
-                            $c['outbounds'][$index]['streamSettings'] = [
-                                "network"  => "xhttp",
-                                "security" => "tls",
-
-                                "xhttpSettings" => [
-                                    "host" => "~domain~",
-                                    "mode" => "packet-up",
-                                    "path" => "~wspath~",
-
-                                    "extra" => [
-                                        "scMaxEachPostBytes"    => 1000000,
-                                        "scMinPostsIntervalMs"  => 30,
-                                        "scStreamUpServerSecs"  => "20-80",
-                                        "xmux" => [
-                                            "cMaxReuseTimes"    => 0,
-                                            "hKeepAlivePeriod"  => 0,
-                                            "hMaxRequestTimes"  => "600-900",
-                                            "hMaxReusableSecs"  => "1800-3000",
-                                            "maxConcurrency"    => "16-32",
-                                            "maxConnections"    => 0,
-                                        ],
-                                        "xPaddingBytes" => "100-1000",
-                                        "noGRPCHeader"  => false
-                                    ]
-                                ],
-
-                                "tlsSettings" => [
-                                    "allowInsecure" => false,
-                                    "alpn"          => ["h2", "http/1.1"],
-                                    "fingerprint"   => "chrome",
-                                    "serverName"    => "~domain~",
-                                    "show"          => false
-                                ]
-                            ];
-                            break;
-                    }
+                    $c['outbounds'][$index]['streamSettings'] = [
+                        "network"         => "tcp",
+                        "security"        => "reality",
+                        "realitySettings" => [
+                            "serverName"  => '~server_name~',
+                            "fingerprint" => 'chrome',
+                            "publicKey"   => '~public_key~',
+                            "shortId"     => '~short_id~',
+                        ]
+                    ];
+                    $c['outbounds'][$index]['mux'] = [
+                        "enabled"     => false,
+                        "concurrency" => -1
+                    ];
                 }
                 break;
             case 'si':
                 // vless-out в шаблоне уже в финальном виде для единственного реально
                 // используемого сейчас транспорта (WS) — uuid/domain/~wspath~ заполнит
                 // общий replaceTags() ниже, точечная мутация по индексу не нужна.
-                // Ветки Reality/xhttp — задел на случай, если транспорт когда-нибудь
+                // Ветка Reality — задел на случай, если транспорт когда-нибудь
                 // переключат обратно (см. buildSingboxConfig(), где Reality тоже
                 // отключён, но не удалён); шаблон больше не несёт tls.reality/flow сам
-                // по себе, поэтому эти ветки досоздают их с нуля.
-                if (in_array($pac['transport'] ?? null, ['Reality', 'xhttp'])) {
+                // по себе, поэтому эта ветка досоздаёт их с нуля.
+                if (($pac['transport'] ?? null) === 'Reality') {
                     foreach ($c['outbounds'] as $k => $v) {
                         if ($v['tag'] == 'vless-out') {
                             $vlessIndex = $k;
                             break;
                         }
                     }
-                    switch ($pac['transport'] ?? null) {
-                        case 'Reality':
-                            unset($c['outbounds'][$vlessIndex]["transport"]);
-                            $c['outbounds'][$vlessIndex]['flow']               = 'xtls-rprx-vision';
-                            $c['outbounds'][$vlessIndex]['tls']['reality']     = [
-                                'enabled'    => true,
-                                'public_key' => '~public_key~',
-                                'short_id'   => '~short_id~',
-                            ];
-                            $c['outbounds'][$vlessIndex]['tls']['server_name'] = '~server_name~';
-                            break;
-                        case 'xhttp':
-                            unset($c['outbounds'][$vlessIndex]['flow']);
-                            unset($c['outbounds'][$vlessIndex]['tls']['reality']);
-
-                            $c['outbounds'][$vlessIndex]["transport"] = [
-                                "type" => "xhttp",
-                                "host" => "~domain~",
-                                "mode" => "packet-up",
-                                "path" => "~wspath~",
-                                "xmux" => [
-                                    "max_concurrency"   => "16-32",
-                                    "max_connections"   => "0-1",
-                                    "c_max_reuse_times" => "0-1",
-                                    "h_max_request_times" => "600-900",
-                                    "h_max_reusable_secs" => "1800-3000",
-                                    "h_keep_alive_period" => 60
-                                ]
-                            ];
-
-                            $c['outbounds'][$vlessIndex]['tls'] = [
-                                "enabled"     => true,
-                                "insecure"    => false,
-                                "server_name" => "~domain~",
-                                "alpn"        => ["h2"]
-                            ];
-                            break;
-                    }
+                    unset($c['outbounds'][$vlessIndex]["transport"]);
+                    $c['outbounds'][$vlessIndex]['flow']               = 'xtls-rprx-vision';
+                    $c['outbounds'][$vlessIndex]['tls']['reality']     = [
+                        'enabled'    => true,
+                        'public_key' => '~public_key~',
+                        'short_id'   => '~short_id~',
+                    ];
+                    $c['outbounds'][$vlessIndex]['tls']['server_name'] = '~server_name~';
                 }
                 break;
             case 'cl':
                 // clash.json тоже уже в финальном WS-виде — как и у 's'/'si', точечная
-                // мутация нужна только для дормант-транспортов Reality/xhttp.
-                if (in_array($pac['transport'] ?? null, ['Reality', 'xhttp'])) {
+                // мутация нужна только для дормант-транспорта Reality.
+                if (($pac['transport'] ?? null) === 'Reality') {
                     $c['proxies'][$index]['server'] = '~domain~';
                     $c['proxies'][$index]['uuid']   = '~uid~';
-                    switch ($pac['transport'] ?? null) {
-                        case 'Reality':
-                            unset($c['proxies'][$index]["ws-opts"]);
-                            unset($c['proxies'][$index]["skip-cert-verify"]);
-                            $c['proxies'][$index]["network"]      = "tcp";
-                            $c['proxies'][$index]['flow']         = 'xtls-rprx-vision';
-                            $c['proxies'][$index]['servername']  = '~server_name~';
-                            $c['proxies'][$index]['reality-opts'] = [
-                                'public-key' => '~public_key~',
-                                'short-id'   => '~short_id~',
-                            ];
-                            break;
-                        case 'xhttp':
-                            unset($c['proxies'][$index]['ws-opts']);
-                            unset($c['proxies'][$index]['flow']);
-                            unset($c['proxies'][$index]['reality-opts']);
-
-                            $c['proxies'][$index]['network']            = 'xhttp';
-                            $c['proxies'][$index]['client-fingerprint'] = 'chrome';
-                            $c['proxies'][$index]['tls']                = true;
-                            $c['proxies'][$index]['alpn']               = ['h2'];
-                            $c['proxies'][$index]['servername']         = '~domain~';
-                            $c['proxies'][$index]['skip-cert-verify']   = false;
-
-                            $c['proxies'][$index]['xhttp-opts'] = [
-                                'host'                   => '~domain~',
-                                'path'                   => "~wspath~",
-                                'mode'                   => 'packet-up',
-                                'no-grpc-header'         => false,
-                                'x-padding-bytes'        => '100-1000',
-                                'sc-max-each-post-bytes' => 1000000,
-                                'reuse-settings'         => [
-                                    'max-connections'   => '0',
-                                    'max-concurrency'   => '8-16',
-                                    'c-max-reuse-times' => '0',
-                                    'h-max-request-times' => '100-200',
-                                    'h-max-reusable-secs' => '1800-3000',
-                                ],
-                            ];
-                            break;
-                    }
+                    unset($c['proxies'][$index]["ws-opts"]);
+                    unset($c['proxies'][$index]["skip-cert-verify"]);
+                    $c['proxies'][$index]["network"]      = "tcp";
+                    $c['proxies'][$index]['flow']         = 'xtls-rprx-vision';
+                    $c['proxies'][$index]['servername']  = '~server_name~';
+                    $c['proxies'][$index]['reality-opts'] = [
+                        'public-key' => '~public_key~',
+                        'short-id'   => '~short_id~',
+                    ];
                 }
                 break;
         }
