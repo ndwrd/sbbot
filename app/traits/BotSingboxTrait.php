@@ -2874,13 +2874,17 @@ public function addClashRuleSet($c)
             $sets = $this->subscriptionRuleSetSources('clash', $p['rulessetlist']);
             $names = $this->ruleSetTags($sets);
             foreach (array_keys($sets) as $k) {
-                [$type, $behavior, $time, $url] = explode(':', $k, 4);
+                $set = $this->parseRuleSetKey((string) $k);
+                if (empty($set)) {
+                    continue;
+                }
+                [$type, $behavior, $url] = [$set['type'], $set['behavior'], $set['url']];
                 $name = $names[$k];
                 if (preg_match('~\.(mrs|yaml|yml)$~', $url, $m)) {
                     $c['rule-providers'][$name] = [
                         'type'     => 'http',
                         'url'      => $url,
-                        'interval' => (int) $time,
+                        'interval' => $set['seconds'],
                         'behavior' => $behavior,
                         'format'   => $m[1],
                     ];
@@ -3893,6 +3897,29 @@ public function pruneDanglingOutboundRefs($type, $c)
         return $c;
     }
 
+// Ключ rulessetlist: outbound[:behavior]:time:URL. behavior нужен mihomo
+// (по умолчанию domain), time — секунды голой цифрой (60) или с единицей
+// (60s, 30m, 12h, 1d). 'time' — нормализованная строка длительности для
+// sing-box (update_interval), 'seconds' — то же в секундах для mihomo.
+public function parseRuleSetKey(string $key): array
+    {
+        if (!preg_match('~^([^:]+):(?:([^:]+):)?(\d+[smhd]?):(https?://.+)$~i', $key, $m)) {
+            return [];
+        }
+        if (!preg_match('~^(\d+)([smhd]?)$~i', $m[3], $t)) {
+            return [];
+        }
+        $num  = (int) $t[1];
+        $unit = strtolower($t[2] ?: 's');
+        return [
+            'type'     => $m[1],
+            'behavior' => $m[2] !== '' ? $m[2] : 'domain',
+            'time'     => $num . $unit,
+            'seconds'  => $num * ['s' => 1, 'm' => 60, 'h' => 3600, 'd' => 86400][$unit],
+            'url'      => $m[4],
+        ];
+    }
+
 // Имена в подписке и в меню считаем по одним источникам, сохраняя порядок
 // и исходные ключи — от них зависит нумерация совпадающих имён.
 private function subscriptionRuleSetSources($format, array $list)
@@ -3902,17 +3929,17 @@ private function subscriptionRuleSetSources($format, array $list)
             if (empty($v)) {
                 continue;
             }
+            $set = $this->parseRuleSetKey((string) $k);
+            if (empty($set)) {
+                continue;
+            }
             if ($format === 'clash') {
-                [$type, $behavior, , $url] = explode(':', $k, 4) + [1 => '', 2 => '', 3 => ''];
-                if (preg_match('~\.(mrs|yaml|yml)$~', $url)) {
-                    $kind = ['ipcidr' => 'geoip', 'domain' => 'geosite'][strtolower($behavior)] ?? null;
-                    $sets[$k] = [$type, $url, $kind];
+                if (preg_match('~\.(mrs|yaml|yml)$~', $set['url'])) {
+                    $kind     = ['ipcidr' => 'geoip', 'domain' => 'geosite'][strtolower($set['behavior'])] ?? null;
+                    $sets[$k] = [$set['type'], $set['url'], $kind];
                 }
-            } else {
-                [$type, , $url] = explode(':', $k, 3) + [1 => '', 2 => ''];
-                if (preg_match('~\.srs$~', $url)) {
-                    $sets[$k] = [$type, $url];
-                }
+            } elseif (preg_match('~\.srs$~', $set['url'])) {
+                $sets[$k] = [$set['type'], $set['url']];
             }
         }
         return $sets;
@@ -3984,14 +4011,11 @@ public function addRuleSet($route)
                 $sets = $this->subscriptionRuleSetSources('sing', $p['rulessetlist']);
                 $tags = $this->ruleSetTags($sets);
                 foreach ($sets as $k => [$type, $url]) {
-                    $time = explode(':', $k, 3)[1];
-                    // sing-box ждёт длительность с единицей ("72h"); голое число
-                    // секунд (так пишут для mihomo) он отвергает вместе со всем
-                    // конфигом — дописываем "s". preg_match, а не ctype_digit():
-                    // расширения ctype в PHP контейнера нет.
-                    if (preg_match('~^\d+$~', $time)) {
-                        $time .= 's';
+                    $set  = $this->parseRuleSetKey((string) $k);
+                    if (empty($set)) {
+                        continue;
                     }
+                    $time = $set['time'];
                     if (!empty($route['rules'][$t[$type] ?? -1])) {
                         $route['rule_set'][] = [
                             "tag"             => $tags[$k],

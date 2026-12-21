@@ -207,9 +207,12 @@ IP, и DNS настраивать не нужно.
 - **политика** — куда отправлять совпавшее: имя группы из шаблона (`Proxy`,
   `🎥YouTube`) или встроенное значение (`reject`, `direct`). Имя пишется как
   есть: mihomo сверяет его точно, `PROXY` и `Proxy` — разные политики.
-- **behavior** — только для mihomo: `domain`, `ipcidr` или `classical`.
-- **интервал** — как часто клиент обновляет список: для sing-box — длительность
-  с единицей (`72h`, `24h`), для mihomo — секунды (`86400`).
+- **behavior** — необязательный: для mihomo `domain` (по умолчанию), `ipcidr`
+  или `classical`; для sing-box не используется.
+- **интервал** — как часто клиент обновляет список: `60`, `60s`, `30m`, `12h`
+  или `1d` (регистр не важен). Для sing-box передаётся длительностью
+  (`60s`, `30m`, `12h`, `1d`), для mihomo — в секундах (`60`, `1800`, `43200`,
+  `86400`).
 
 Формат файла определяет, в какую подписку попадёт список:
 
@@ -218,6 +221,9 @@ IP, и DNS настраивать не нужно.
 | sing-box | `.srs` | `Proxy:72h:https://github.com/MetaCubeX/meta-rules-dat/raw/sing/geo/geosite/youtube.srs` |
 | mihomo | `.mrs`, `.yaml`, `.yml` | `🎥YouTube:domain:86400:https://github.com/MetaCubeX/meta-rules-dat/raw/meta/geo/geosite/youtube.mrs` |
 | mihomo, блокировка | `.mrs` | `reject:domain:86400:https://github.com/MetaCubeX/meta-rules-dat/raw/meta/geo/geosite/category-ads-all.mrs` |
+
+Для mihomo `behavior` можно опустить — тогда считается `domain`:
+`Proxy:12h:https://github.com/MetaCubeX/meta-rules-dat/raw/meta/geo/geosite/youtube.mrs`.
 
 Один и тот же список для обоих клиентов добавляется двумя строками — по одной
 на формат. Блокировки (`reject`) встают в начало списка правил, остальные — перед

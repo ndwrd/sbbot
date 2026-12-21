@@ -169,9 +169,9 @@ public function include($type)
             case 'rulessetlist':
                 $r = $this->send(
                     $this->input['chat'],
-                    "@{$this->input['username']} outbound[:behavior]:time:URL",
+                    "@{$this->input['username']} outbound[:behavior]:time:URL (time: 60s, 30m, 12h, 1d)",
                     $this->input['message_id'],
-                    reply: 'outbound[:behavior]:time:URL',
+                    reply: 'outbound[:behavior]:time:URL (60s, 30m, 12h, 1d)',
                 );
                 break;
 
@@ -193,9 +193,14 @@ public function include($type)
 
 public function addInclude(string $domains, $type)
     {
-        if ($type == 'rulessetlist' && !preg_match('~^.+:.+:https?://.+~', $domains)) {
-            $this->send($this->input['from'], 'wrong pattern, enter [direct|block|proxy|custom outbound]:time:URL');
-            return;
+        if ($type == 'rulessetlist') {
+            // проверяем каждый пункт парсером: time может быть 60, 60s, 30m, 12h, 1d
+            foreach (array_filter(array_map('trim', explode(',', $domains))) as $line) {
+                if (empty($this->parseRuleSetKey($line))) {
+                    $this->send($this->input['from'], 'wrong pattern, enter outbound[:behavior]:time:URL (time: 60s, 30m, 12h, 1d)');
+                    return;
+                }
+            }
         }
         $domains = explode(',', $domains);
         $domains = array_filter($domains, fn($x) => !empty(trim($x)));

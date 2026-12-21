@@ -51,11 +51,11 @@ public function importListFile($message, $type)
                 if (!empty($s = trim($v))) {
                     $t = explode(';', $s);
                     if ($type == 'rulessetlist') {
-                        if (preg_match('~^.+:.+:https?://.+~', $t[0])) {
-                            $list[$t[0]] = (bool) $t[1];
+                        if (!empty($this->parseRuleSetKey((string) $t[0]))) {
+                            $list[$t[0]] = (bool) ($t[1] ?? false);
                         }
                     } else {
-                        $list[$t[0]] = (bool) $t[1];
+                        $list[$t[0]] = (bool) ($t[1] ?? false);
                     }
                 }
             }
