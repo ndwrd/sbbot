@@ -698,7 +698,7 @@
     },
     "proxies": [
         {
-            "name": "Vless",
+            "name": "~geo~|Vless",
             "type": "vless",
             "server": "~domain~",
             "port": 443,
@@ -724,7 +724,7 @@
             }
         },
         {
-            "name": "HY2",
+            "name": "~geo~|Hy2",
             "type": "hysteria2",
             "server": "~domain~",
             "port": 443,
@@ -732,7 +732,7 @@
             "sni": "~domain~"
         },
         {
-            "name": "Anytls",
+            "name": "~geo~|Anytls",
             "type": "anytls",
             "server": "~anytls_domain~",
             "port": 443,
@@ -745,9 +745,9 @@
             "name": "Proxy",
             "type": "fallback",
             "proxies": [
-                "Vless",
-                "HY2",
-                "Anytls"
+                "~geo~|Vless",
+                "~geo~|Hy2",
+                "~geo~|Anytls"
             ],
             "url": "https://www.gstatic.com/generate_204",
             "interval": 300,

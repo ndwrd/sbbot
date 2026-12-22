@@ -2355,6 +2355,7 @@ public function subscription($return = false)
                 break;
         }
         $pac    = $this->getPacConf();
+        $geoPrefix = $this->mainGeoPrefix();
         $domain = ($_GET['cdn'] ?? null) ?: (($_SERVER['SERVER_NAME'] ?? null) ?: $this->getDomain($pac['transport'] != 'Reality'));
         $xr     = $this->getSingbox();
         $scheme = empty($this->nginxGetTypeCert()) ? 'http' : 'https';
@@ -2635,6 +2636,7 @@ public function subscription($return = false)
             '~server_name~'  => $xr['inbounds'][0]['streamSettings']['realitySettings']['serverNames'][0] ?? '',
             '~ip~'           => $this->ip,
             '~outbound~'     => $outbound,
+            '~geo~'          => $geoPrefix,
         ], $this->nodePlaceholderTags($servers))), true);
         $c = $this->pruneDanglingOutboundRefs($type, $c);
 
@@ -3243,13 +3245,12 @@ public function applyMultiServerOutbounds($type, $c, $rawTemplate, $outbound, $u
 
 public function buildSingMultiOutbounds($c, $rawOutbounds, $servers, $outbound, $uid, $username, $password)
     {
-        // Главный сервер уже в финальном виде прямо в origin-шаблоне —
-        // correctSingOriginTags() один раз (при первом определении гео-тега
-        // Бота) переименовала Vless/HY2/Naive/AnyTLS в "{флаг}{код}|Протокол"
-        // и поправила outbounds/default у "Proxy"/"⚡️Auto". Поэтому тут
-        // сопоставляем протокольные объекты по type (не по тегу — тег уже не
-        // "vless-out", а конечное имя), и клонируем только под НОД, не под
-        // главный — для него клонировать нечего, он уже там как есть.
+        // Главный сервер уже в финальном виде прямо в origin-шаблоне: его
+        // встроенные outbound'ы помечены плейсхолдером ~geo~, который
+        // подставляется в replaceTags() при сборке подписки ({флаг}{код}|Протокол).
+        // Поэтому тут сопоставляем протокольные объекты по type (не по тегу —
+        // тег уже не "vless-out", а конечное имя), и клонируем только под НОД,
+        // не под главный — для него клонировать нечего, он уже там как есть.
         $protocols = [
             'vless'     => 'Vless',
             'hysteria2' => 'Hy2',
@@ -3329,6 +3330,7 @@ public function buildSingMultiOutbounds($c, $rawOutbounds, $servers, $outbound, 
                     '~anytls_domain~' => "{$s['anytlsSubdomain']}.{$s['domain']}",
                     '~password~'      => $password,
                     '~username~'      => $username,
+                    '~geo~'           => $this->mainGeoPrefix(),
                 ]), true);
                 $clone['tag']   = $tag;
                 $newOutbounds[] = $clone;
@@ -3390,8 +3392,8 @@ public function expandGeoInArray($arr, $byGeo)
 public function buildClashMultiOutbounds($c, $rawProxies, $servers, $outbound, $uid, $password)
     {
         // Тот же принцип, что и в buildSingMultiOutbounds(): протоколы matчатся
-        // по type (не по имени — оно уже переименовано одноразовой коррекцией
-        // origin-шаблона, correctClashOriginTags()), группа "Proxy" — по
+        // по type (не по имени — имя уже содержит плейсхолдер ~geo~, который
+        // подставляется в replaceTags()), группа "Proxy" — по
         // фиксированному имени, не по алиасу $outbound. mihomo/clash не
         // поддерживает naive — в шаблоне его и нет. Отдельной "Auto"-группы
         // тут не нужно — сам type:fallback уже умеет health-check выбор.
@@ -3462,6 +3464,7 @@ public function buildClashMultiOutbounds($c, $rawProxies, $servers, $outbound, $
                     '~wspath~'        => "/ws{$s['hash']}",
                     '~anytls_domain~' => "{$s['anytlsSubdomain']}.{$s['domain']}",
                     '~password~'      => $password,
+                    '~geo~'           => $this->mainGeoPrefix(),
                 ]), true);
                 $clone['name'] = $name;
                 $newProxies[]  = $clone;
@@ -3666,18 +3669,33 @@ public function filterNodePlaceholderOutbounds($type, $c, array $servers)
             if (!preg_match_all('#~([a-z0-9]+)_(?:domain|wspath|naive_domain|anytls_domain)~#i', (string) $json, $m)) {
                 continue;
             }
+            // ~naive_domain~ и ~anytls_domain~ — плейсхолдеры главного сервера,
+            // а не ноды: regex ловит их как «префикс naive/anytls + _domain».
+            // Без этого фильтр удалял Naive/AnyTLS у главного сервера.
+            $phs      = [];
+            $prefixes = [];
+            foreach ($m[0] as $i => $ph) {
+                if (in_array(strtolower($ph), ['~naive_domain~', '~anytls_domain~'], true)) {
+                    continue;
+                }
+                $phs[]      = $ph;
+                $prefixes[] = strtolower($m[1][$i]);
+            }
+            if (empty($phs)) {
+                continue;
+            }
             $drop = false;
             // Написание плейсхолдера должно совпадать с ключом подстановки
             // (нижний регистр): иначе str_replace его не заменит и в конфиг
             // уйдёт литерал.
-            foreach ($m[0] as $ph) {
+            foreach ($phs as $ph) {
                 if (!array_key_exists($ph, $validTags)) {
                     $drop = true;
                     break;
                 }
             }
             if (!$drop) {
-                foreach (array_unique(array_map('strtolower', $m[1])) as $prefix) {
+                foreach (array_unique($prefixes) as $prefix) {
                     if (!isset($byPrefix[$prefix])) {
                         $drop = true;
                         break;

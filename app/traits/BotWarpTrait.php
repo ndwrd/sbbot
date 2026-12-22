@@ -658,15 +658,13 @@ public function warpClientConfig()
     }
 
 // Тег vless-outbound'а этого сервера в клиентской подписке. Собирается так же,
-// как correctSingOriginTags(): «{флаг}{гео}|Vless». Для ноды — её geoTag, для
-// Бота — ensureMainGeoTag().
+// как тег главного сервера в origin-шаблоне (~geo~ → «{флаг}{гео}|Vless»). Для
+// ноды — её geoTag, для Бота — ensureMainGeoTag().
 public function warpOwnVlessTag(): string
     {
-        $pac = $this->getPacConf();
-        $geo = trim((string) ($pac['geoTag'] ?? ''));
-        if ($geo === '') {
-            $geo = $this->ensureMainGeoTag();
-        }
+        // ensureMainGeoTag() сам пересчитает тег при смене IP; здесь всегда
+        // берём актуальный, а не возможно устаревший pac['geoTag'].
+        $geo = $this->ensureMainGeoTag();
         return $this->countryFlag(preg_replace('~\d+$~', '', $geo)) . $geo . '|Vless';
     }
 }

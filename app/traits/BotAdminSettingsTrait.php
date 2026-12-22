@@ -166,8 +166,14 @@ public function export()
                 $warp[$name] = file_get_contents($path);
             }
         }
+        // Тег главного привязан к IP сервера: в бэкап его (и IP, для которого
+        // он посчитан) не кладём, иначе восстановление на другом сервере
+        // притащит чужой тег. Теги нод остаются — они привязаны к IP нод, а не
+        // к IP Бота.
+        $pac = $this->getPacConf();
+        unset($pac['geoTag'], $pac['geoTagIp']);
         $conf = [
-            'pac'    => $this->getPacConf(),
+            'pac'    => $pac,
             'warp'   => $warp ?: false,
             'origin' => $origin ?: false,
             'ssl' => file_exists('/certs/cert_private') && preg_match('~BEGIN PRIVATE KEY~', file_get_contents('/certs/cert_private')) ? [
@@ -316,6 +322,11 @@ public function importFile($file = false)
             if (!empty($json['pac'])) {
                 $out[] = 'update pac';
                 $this->update($this->input['chat'], $this->input['message_id'], implode("\n", $out));
+                // Старые бэкапы могут содержать geoTag/geoTagIp главного —
+                // не восстанавливаем: тег должен соответствовать IP этого
+                // сервера и пересчитается в ensureMainGeoTag(). Теги нод
+                // остаются в pac['nodes'].
+                unset($json['pac']['geoTag'], $json['pac']['geoTagIp']);
                 $domainMigrated = $this->reconcileDomainForNewServer($json['pac']);
                 $this->setPacConf($json['pac']);
             }

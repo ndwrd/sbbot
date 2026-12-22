@@ -2111,19 +2111,53 @@ public function checkNodeProvisioning()
         }
     }
 
-public function geoCountryCode($ip)
+protected function geoCountryCodeRequest($url)
     {
-        // Разовый вызов (при создании ноды/первый раз для главного), не на
-        // каждый запрос подписки — своей GeoIP-базы в образах нет.
-        $ch = curl_init("http://ip-api.com/json/$ip?fields=countryCode");
+        // Один HTTP-запрос к GeoIP-сервису. Вынесено отдельно, чтобы
+        // geoCountryCode() мог перебрать резервные сервисы и чтобы стенд мог
+        // подменить сеть без curl.
+        $ch = curl_init($url);
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT        => 5,
+            CURLOPT_TIMEOUT        => 4,
+            CURLOPT_CONNECTTIMEOUT => 3,
+            CURLOPT_USERAGENT      => 'sbbot',
         ]);
-        $r = json_decode(curl_exec($ch) ?: '', true);
+        $raw = curl_exec($ch);
         // curl_close() в PHP 8.5 deprecated (и с 8.0 ничего не делает):
         // CurlHandle освобождается сборщиком мусора.
-        return $r['countryCode'] ?? null;
+        $r = json_decode($raw ?: '', true);
+        return is_array($r) ? $r : null;
+    }
+
+public function geoCountryCode($ip)
+    {
+        // Разовый вызов (при создании ноды/первый раз для главного/смене IP),
+        // не на каждый запрос подписки — своей GeoIP-базы в образах нет.
+        // Если основной сервис недоступен, пробуем резервные; код страны
+        // принимаем только валидный двухбуквенный.
+        $ip = trim((string) $ip);
+        if ($ip === '' || !filter_var($ip, FILTER_VALIDATE_IP)) {
+            return null;
+        }
+        $providers = [
+            ['url' => "http://ip-api.com/json/$ip?fields=countryCode", 'keys' => ['countryCode']],
+            ['url' => "https://ipwho.is/$ip", 'keys' => ['country_code']],
+            ['url' => "https://ipapi.co/$ip/json/", 'keys' => ['country_code']],
+        ];
+        foreach ($providers as $provider) {
+            $r = $this->geoCountryCodeRequest($provider['url']);
+            if (!is_array($r) || (array_key_exists('success', $r) && $r['success'] === false)) {
+                continue;
+            }
+            foreach ($provider['keys'] as $key) {
+                $code = strtoupper(trim((string) ($r[$key] ?? '')));
+                if (preg_match('~^[A-Z]{2}$~', $code)) {
+                    return $code;
+                }
+            }
+        }
+        return null;
     }
 
 public function countryFlag($code)
@@ -2137,147 +2171,68 @@ public function countryFlag($code)
         return $flag;
     }
 
-public function assignGeoTag($countryCode)
+public function assignGeoTag($countryCode, $ignoreMain = false)
     {
         // Номер при совпадении страны — тоже присваивается один раз, в момент
         // создания сервера, а не пересчитывается на лету при каждой подписке.
-        $pac      = $this->getPacConf();
-        $existing = [];
-        if (!empty($pac['geoTag'])) {
-            $existing[] = $pac['geoTag'];
+        // Проверяем фактическую занятость тегов, а не количество совпадений:
+        // если у ноды DE2, а DE свободен, новый сервер получит DE (не DE3);
+        // если DE занят — перебираем DE2, DE3... до первого свободного.
+        $base = strtoupper(trim((string) $countryCode));
+        if ($base === '') {
+            $base = 'XX';
+        }
+        $pac  = $this->getPacConf();
+        $used = [];
+        if (!$ignoreMain && !empty($pac['geoTag'])) {
+            $used[] = $pac['geoTag'];
         }
         foreach ($pac['nodes'] ?? [] as $node) {
             if (!empty($node['geoTag'])) {
-                $existing[] = $node['geoTag'];
+                $used[] = $node['geoTag'];
             }
         }
-        $count = 0;
-        foreach ($existing as $tag) {
-            if (preg_replace('~\d+$~', '', $tag) === $countryCode) {
-                $count++;
+        if (!in_array($base, $used, true)) {
+            return $base;
+        }
+        for ($n = 2; ; $n++) {
+            if (!in_array($base . $n, $used, true)) {
+                return $base . $n;
             }
         }
-        return $countryCode . ($count > 0 ? (string) ($count + 1) : '');
     }
 
 public function ensureMainGeoTag()
     {
         $pac = $this->getPacConf();
-        if (empty($pac['geoTag'])) {
-            $pac['geoTag'] = $this->assignGeoTag($this->geoCountryCode($this->ip) ?: 'XX');
+        $ip  = trim((string) $this->ip);
+        // Тег главного привязан к IP сервера: при смене IP (переезд/новый
+        // сервер) пересчитываем его один раз. geoTagIp хранит, для какого IP
+        // посчитан тег; у старых pac его нет — тогда пересчёт произойдёт при
+        // первом обращении. Старый тег главного при пересчёте не учитываем,
+        // а теги нод учитываем, чтобы не занять уже используемое обозначение.
+        if (empty($pac['geoTag']) || ($pac['geoTagIp'] ?? '') !== $ip) {
+            $code = $this->geoCountryCode($ip);
+            if ($code === null && !empty($pac['geoTag'])) {
+                // Все GeoIP-сервисы недоступны, но старый тег уже есть — не
+                // затираем его на XX; запоминаем IP, чтобы не дёргать сеть на
+                // каждую подписку.
+                $pac['geoTagIp'] = $ip;
+            } else {
+                $pac['geoTag']   = $this->assignGeoTag($code ?: 'XX', true);
+                $pac['geoTagIp'] = $ip;
+            }
             $this->setPacConf($pac);
         }
-        // correctSingOriginTags()/correctClashOriginTags() идемпотентны —
-        // сопоставляют по type, а не по текущему имени/тегу, так что звать их
-        // повторно безопасно и без изменений, если уже поправлено. Раньше
-        // это гейтилось флагом в pac.json ("сделано один раз"), но
-        // застрявший true (например, от раннего прогона до того, как сама
-        // коррекция начала реально что-то менять) навсегда блокировал
-        // перезапуск — clash.json у части инсталляций так и остался с
-        // "Vless"/"HY2" вместо "{флаг}{тег}|Vless" на главном сервере, хотя
-        // sing.json скорректировался нормально. Зовём безусловно каждый раз,
-        // но сами correct*OriginTags() пишут файл только при реальном
-        // изменении: путь сюда лежит через getSubscriptionServers(), то есть
-        // это КАЖДЫЙ запрос подписки, а не редкий вызов из меню, и
-        // безусловный LOCK_EX + перезапись sing.json/clash.json на каждом
-        // таком запросе сериализовала их между собой.
-        $flag = $this->countryFlag(preg_replace('~\d+$~', '', $pac['geoTag']));
-        $this->correctSingOriginTags($flag . $pac['geoTag']);
-        $this->correctClashOriginTags($flag . $pac['geoTag']);
         return $pac['geoTag'];
     }
 
-public function correctSingOriginTags($tagPrefix)
+// Префикс тегов главного сервера для ~geo~ в origin-шаблонах:
+// {флаг}{geoTag}, например 🇷🇺RU.
+public function mainGeoPrefix(): string
     {
-        $path = '/config/sing.json';
-        $c    = $this->readJsonLocked($path);
-        if (empty($c['outbounds'])) {
-            return;
-        }
-        $before    = $c;
-        $protocols = [
-            'vless'     => 'Vless',
-            'hysteria2' => 'Hy2',
-            'naive'     => 'Naive',
-            'anytls'    => 'Anytls',
-        ];
-        $renames = [];
-        foreach ($c['outbounds'] as &$o) {
-            $label = $protocols[$o['type'] ?? ''] ?? null;
-            if ($label === null || empty($o['tag'])) {
-                continue;
-            }
-            $newTag           = "{$tagPrefix}|{$label}";
-            $renames[$o['tag']] = $newTag;
-            $o['tag']         = $newTag;
-        }
-        unset($o);
-        foreach ($c['outbounds'] as &$o) {
-            if (!empty($o['outbounds'])) {
-                $o['outbounds'] = array_map(fn ($t) => $renames[$t] ?? $t, $o['outbounds']);
-            }
-            if (!empty($o['default']) && isset($renames[$o['default']])) {
-                $o['default'] = $renames[$o['default']];
-            }
-        }
-        unset($o);
-        // На диск идём только если коррекция реально что-то поменяла. Саму
-        // коррекцию это не гейтит (см. ensureMainGeoTag() — прогоняем её
-        // по-прежнему каждый раз), просто no-op больше не доходит до файла:
-        // ensureMainGeoTag() висит на getSubscriptionServers(), то есть
-        // вызывается на КАЖДЫЙ запрос подписки каждым клиентом, а
-        // writeJsonLocked() — это LOCK_EX + перезапись файла целиком, из-за
-        // чего параллельные запросы подписки выстраивались в очередь друг за
-        // другом (и несколько PHP-воркеров php-fpm ничего не давали).
-        if ($c !== $before) {
-            $this->writeJsonLocked($path, $c);
-        }
-    }
-
-public function correctClashOriginTags($tagPrefix)
-    {
-        $path = '/config/clash.json';
-        $c    = $this->readJsonLocked($path);
-        if (empty($c['proxies'])) {
-            return;
-        }
-        $before = $c;
-        // mihomo не поддерживает naive — тем же составом, что и в текущих
-        // proxies шаблона.
-        $protocols = [
-            'vless'     => 'Vless',
-            'hysteria2' => 'Hy2',
-            'anytls'    => 'Anytls',
-        ];
-        $renames = [];
-        foreach ($c['proxies'] as &$p) {
-            $label = $protocols[$p['type'] ?? ''] ?? null;
-            if ($label === null || empty($p['name'])) {
-                continue;
-            }
-            $newName            = "{$tagPrefix}|{$label}";
-            $renames[$p['name']] = $newName;
-            $p['name']          = $newName;
-        }
-        unset($p);
-        // `foreach ($c['proxy-groups'] ?? [] as &$g)` выглядело бы безопаснее,
-        // но `??` возвращает временную копию, а не ссылку на элемент массива
-        // — `&$g` мутировал бы эту копию, и группа "Proxy" никогда не
-        // обновлялась бы (реальный баг: proxies переименовывались, а группа
-        // молча оставалась со старыми именами). Проверяем существование ДО
-        // foreach, а не внутри условия итерации, чтобы не терять ссылку.
-        if (!empty($c['proxy-groups'])) {
-            foreach ($c['proxy-groups'] as &$g) {
-                if (!empty($g['proxies'])) {
-                    $g['proxies'] = array_map(fn ($n) => $renames[$n] ?? $n, $g['proxies']);
-                }
-            }
-            unset($g);
-        }
-        // Пишем только при реальном изменении — см. correctSingOriginTags().
-        if ($c !== $before) {
-            $this->writeJsonLocked($path, $c);
-        }
+        $geo = $this->ensureMainGeoTag();
+        return $this->countryFlag(preg_replace('~\d+$~', '', $geo)) . $geo;
     }
 
 public function nodeBootstrap($ip, $login, $authType, $secret, $port = 22)

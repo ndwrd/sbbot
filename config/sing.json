@@ -671,29 +671,29 @@
             "tag": "Proxy",
             "outbounds": [
                 "⚡️Auto",
-                "Vless",
-                "HY2",
-                "Naive",
-                "AnyTLS"
+                "~geo~|Vless",
+                "~geo~|Hy2",
+                "~geo~|Naive",
+                "~geo~|Anytls"
             ],
-            "default": "Vless",
+            "default": "~geo~|Vless",
             "interrupt_exist_connections": true
         },
         {
             "type": "urltest",
             "tag": "⚡️Auto",
             "outbounds": [
-                "Vless",
-                "HY2",
-                "Naive",
-                "AnyTLS"
+                "~geo~|Vless",
+                "~geo~|Hy2",
+                "~geo~|Naive",
+                "~geo~|Anytls"
             ],
             "interval": "2m",
             "tolerance": 150,
             "interrupt_exist_connections": false
         },
         {
-            "tag": "Vless",
+            "tag": "~geo~|Vless",
             "type": "vless",
             "server": "~domain~",
             "server_port": 443,
@@ -722,7 +722,7 @@
             }
         },
         {
-            "tag": "HY2",
+            "tag": "~geo~|Hy2",
             "type": "hysteria2",
             "server": "~domain~",
             "server_port": 443,
@@ -733,7 +733,7 @@
             }
         },
         {
-            "tag": "Naive",
+            "tag": "~geo~|Naive",
             "type": "naive",
             "server": "~naive_domain~",
             "server_port": 443,
@@ -749,7 +749,7 @@
             }
         },
         {
-            "tag": "AnyTLS",
+            "tag": "~geo~|Anytls",
             "type": "anytls",
             "server": "~anytls_domain~",
             "server_port": 443,
