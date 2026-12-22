@@ -1119,6 +1119,8 @@ public function nodeUpdateStart($id, $chat = null, $batchProgress = '')
         $this->ssh('echo 1 > ~/sbbot/update/pipe', null, true, '/dev/null', $node['ip']);
         // Эту строку дальше правит checkNodeUpdating() из cron; note с бэкапом
         // сохраняется в операции и дописывается к каждому обновлению статуса.
+        // В пакетном режиме отдельное сообщение ноды не шлём: статус пакета
+        // целиком живёт в одном редактируемом сообщении (state['messageId']).
         $tracked = $this->startNodeOperation(
             $id,
             'updating',
@@ -1126,7 +1128,8 @@ public function nodeUpdateStart($id, $chat = null, $batchProgress = '')
             trim(($batchProgress !== '' ? $batchProgress . "\n" : '')
                 . "{$node['label']}: ⏳ {$this->i18n('node updating')}\n{$backupText}"),
             $backupText,
-            $chat
+            $chat,
+            $batchProgress !== ''
         );
         return ['from' => $from, 'backup' => $backupText, 'tracked' => $tracked];
     }
@@ -1195,17 +1198,21 @@ public function nodeUpdateAllYes()
             'status'        => 'running',
             'phase'         => 'idle',
             'chat'          => $this->input['chat'],
+            'messageId'     => !empty($this->input['message_id']) ? (int) $this->input['message_id'] : 0,
             'targetVersion' => $plan['version'],
             'queue'         => array_values($plan['targets']),
             'index'         => 0,
             'current'       => null,
+            'currentLabel'  => '',
             'currentFrom'   => '',
             'currentSince'  => 0,
             'currentTracked'=> false,
+            'currentBackup' => '',
             'results'       => [],
             'skipped'       => array_values($plan['skipped']),
             'launched'      => 0,
             'startedAt'     => time(),
+            'lastRender'    => 0,
         ];
         [$saved, $stored] = $this->updateJsonLocked('/config/node_update_batch.json', function ($old) use ($state) {
             return ($old['status'] ?? '') === 'running' ? null : $state;
@@ -1215,25 +1222,17 @@ public function nodeUpdateAllYes()
             return;
         }
 
-        $startText = str_replace(
-            ['%version%', '%started%', '%skipped%'],
-            [$plan['version'], (string) count($plan['targets']), (string) count($plan['skipped'])],
-            $this->i18n('node update all started')
-        );
-        $sent = $this->send($this->input['chat'], $startText);
-        $messageId = $sent['result']['message_id'] ?? null;
-        if (empty($messageId)) {
+        // Единственное сообщение пакета: при запуске из кнопки переиспользуем
+        // сообщение-подтверждение (его message_id уже в state), иначе создаём.
+        $this->nodeUpdateBatchRender($state);
+        if (empty($state['messageId'])) {
             $state['status'] = 'failed';
             $this->nodeUpdateBatchWrite($state);
             $this->answer($this->input['callback_id'], $this->i18n('error'), true);
             return;
         }
-        $state['messageId'] = $messageId;
-        $this->nodeUpdateBatchWrite($state);
         $this->answer($this->input['callback_id'], $this->i18n('node update all start'));
         $this->nodeUpdateBatchAdvance();
-        $r = $this->nodesMenu();
-        $this->update($this->input['chat'], $this->input['message_id'], $r['text'], $r['data']);
     }
 
 public function nodeUpdateAllStatus()
@@ -1266,9 +1265,11 @@ public function nodeUpdateBatchSkip(array &$state, string $reason, array $node =
             'label'  => $state['currentLabel'] ?? ($node['label'] ?? ''),
             'reason' => $reason,
             'version'=> $node['version'] ?? null,
+            'backup' => trim((string) ($state['currentBackup'] ?? '')),
         ];
         $state['current'] = null;
         $state['currentLabel'] = '';
+        $state['currentBackup'] = '';
         $state['phase'] = 'idle';
         $state['currentSince'] = 0;
         $this->nodeUpdateBatchWrite($state);
@@ -1285,6 +1286,7 @@ public function nodeUpdateBatchAdvance()
             $id = (string) ($entry['id'] ?? '');
             $state['current'] = $id;
             $state['currentLabel'] = (string) ($entry['label'] ?? $id);
+            $state['currentBackup'] = '';
             $state['phase'] = 'starting';
             $state['currentSince'] = time();
             $this->nodeUpdateBatchWrite($state);
@@ -1335,9 +1337,10 @@ public function nodeUpdateBatchAdvance()
             $state['phase'] = 'updating';
             $state['currentFrom'] = (string) ($started['from'] ?? $version);
             $state['currentTracked'] = !empty($started['tracked']);
+            $state['currentBackup'] = (string) ($started['backup'] ?? '');
             $state['currentSince'] = time();
             $state['launched'] = (int) ($state['launched'] ?? 0) + 1;
-            $this->nodeUpdateBatchWrite($state);
+            $this->nodeUpdateBatchRender($state);
             return;
         }
         $this->nodeUpdateBatchFinish($state);
@@ -1364,6 +1367,7 @@ public function checkNodeUpdateBatch()
             if (!empty($node['updating'])) {
                 $state['phase'] = 'updating';
                 $this->nodeUpdateBatchWrite($state);
+                $this->nodeUpdateBatchRender($state);
             } elseif (time() - (int) ($state['currentSince'] ?? time()) > 900) {
                 $this->nodeUpdateBatchSkip($state, 'node update all start failed');
                 $this->nodeUpdateBatchAdvance();
@@ -1374,7 +1378,12 @@ public function checkNodeUpdateBatch()
             return;
         }
         if (!empty($node['updating'])) {
-            return; // checkNodeUpdating() owns this operation until it completes/times out.
+            // checkNodeUpdating() owns this operation until it completes/times out;
+            // раз в 30 с освежаем минуты в единственном сообщении пакета.
+            if (time() - (int) ($state['lastRender'] ?? 0) >= 30) {
+                $this->nodeUpdateBatchRender($state);
+            }
+            return;
         }
         $version = trim((string) $this->nodeConsole($node['ip'], 'botVersion'));
         $elapsed = time() - (int) ($state['currentSince'] ?? time());
@@ -1383,17 +1392,23 @@ public function checkNodeUpdateBatch()
             $state['results'][] = [
                 'id' => $id, 'label' => $state['currentLabel'] ?? $id,
                 'status' => 'updated', 'version' => $version,
+                'backup' => trim((string) ($state['currentBackup'] ?? '')),
             ];
         } elseif ((($state['currentTracked'] ?? false) && $elapsed >= 300) || $elapsed >= 900) {
             $state['results'][] = [
                 'id' => $id, 'label' => $state['currentLabel'] ?? $id,
                 'status' => 'failed', 'version' => $version,
+                'backup' => trim((string) ($state['currentBackup'] ?? '')),
             ];
         } else {
+            if (time() - (int) ($state['lastRender'] ?? 0) >= 30) {
+                $this->nodeUpdateBatchRender($state);
+            }
             return;
         }
         $state['current'] = null;
         $state['currentLabel'] = '';
+        $state['currentBackup'] = '';
         $state['currentFrom'] = '';
         $state['currentTracked'] = false;
         $state['phase'] = 'idle';
@@ -1402,7 +1417,7 @@ public function checkNodeUpdateBatch()
         $this->nodeUpdateBatchAdvance();
     }
 
-public function nodeUpdateBatchFinish(array $state): void
+public function nodeUpdateBatchFinish(array &$state): void
     {
         if (($state['status'] ?? '') !== 'running') {
             return;
@@ -1411,52 +1426,113 @@ public function nodeUpdateBatchFinish(array $state): void
         $state['finishedAt'] = time();
         $state['phase'] = 'done';
         $this->nodeUpdateBatchWrite($state);
-        $updated = count(array_filter($state['results'] ?? [], fn ($r) => ($r['status'] ?? '') === 'updated'));
-        $failed  = count(array_filter($state['results'] ?? [], fn ($r) => ($r['status'] ?? '') === 'failed'));
-        $text[] = str_replace('%version%', (string) ($state['targetVersion'] ?? ''), $this->i18n('node update all finished'));
-        $text[] = str_replace('%count%', (string) ($state['launched'] ?? 0), $this->i18n('node update all launched count'));
-        $text[] = str_replace('%count%', (string) $updated, $this->i18n('node update all updated count'));
-        $text[] = str_replace('%count%', (string) $failed, $this->i18n('node update all failed count'));
-        $text[] = str_replace('%count%', (string) count($state['skipped'] ?? []), $this->i18n('node update all skipped count'));
-        foreach ($state['results'] ?? [] as $result) {
-            $status = ($result['status'] ?? '') === 'updated' ? 'node update all result ok' : 'node update all result failed';
-            $text[] = ($result['status'] === 'updated' ? '✅ ' : '⚠️ ')
-                . ($result['label'] ?? $result['id']) . ': ' . $this->i18n($status)
-                . (!empty($result['version']) ? ' ' . $result['version'] : '');
-        }
-        foreach ($state['skipped'] ?? [] as $skip) {
-            $text[] = '⏭ ' . ($skip['label'] ?? $skip['id'] ?? '') . ': ' . $this->i18n($skip['reason'] ?? 'node update all status unknown');
-        }
-        $report = implode("\n", $text);
-        foreach (explode("\n", wordwrap($report, 3500, "\n", true)) as $part) {
-            $this->send($state['chat'] ?? null, $part);
-        }
+        $this->nodeUpdateBatchRender($state, true);
     }
 
-public function nodeUpdateAllStatusText(array $state): string
+// Текст статуса пакета для единственного редактируемого сообщения и экрана
+// /nodeUpdateAllStatus. Во время работы — прогресс, текущая нода с бэкапом и
+// уже завершённые; в финале — итог, результаты и пропуски (каждая нода один раз).
+public function nodeUpdateBatchText(array $state): string
     {
-        $text[] = $this->i18n('menu') . " -> " . $this->i18n('nodes') . " -> " . $this->i18n('update all nodes');
-        $text[] = str_replace('%version%', $state['targetVersion'] ?? '', $this->i18n(
-            ($state['status'] ?? '') === 'running' ? 'node update all active status' : 'node update all done status'
+        $running = ($state['status'] ?? '') === 'running';
+        $text[]  = $this->i18n('menu') . ' -> ' . $this->i18n('nodes') . ' -> ' . $this->i18n('update all nodes');
+        $text[]  = str_replace('%version%', (string) ($state['targetVersion'] ?? ''), $this->i18n(
+            $running ? 'node update all active status' : 'node update all done status'
         ));
-        $text[] = str_replace(
+        $text[]  = str_replace(
             ['%done%', '%total%'],
             [(string) count($state['results'] ?? []), (string) count($state['queue'] ?? [])],
             $this->i18n('node update all progress')
         );
-        if (!empty($state['current'])) {
-            $text[] = $this->i18n('node update all current label') . ': ' . ($state['currentLabel'] ?? $state['current']);
+        if ($running && !empty($state['current'])) {
+            $label = (string) ($state['currentLabel'] ?? $state['current']);
+            $min   = (int) floor(max(0, time() - (int) ($state['currentSince'] ?? time())) / 60);
+            $line  = $this->i18n('node update all current label') . ': ' . $label
+                . ' — ⏳ ' . $this->i18n('node updating');
+            if ($min > 0) {
+                $line .= " {$min} " . $this->i18n('min');
+            }
+            $text[] = $line;
+            $backup = trim((string) ($state['currentBackup'] ?? ''));
+            if ($backup !== '') {
+                $text[] = $backup;
+            }
         }
-        $text[] = str_replace(
-            ['%started%', '%failed%', '%skipped%'],
-            [
-                (string) ($state['launched'] ?? 0),
-                (string) count(array_filter($state['results'] ?? [], fn ($r) => ($r['status'] ?? '') === 'failed')),
-                (string) count($state['skipped'] ?? []),
-            ],
-            $this->i18n('node update all counts')
-        );
+        if (!$running) {
+            $updated = count(array_filter($state['results'] ?? [], fn ($r) => ($r['status'] ?? '') === 'updated'));
+            $failed  = count(array_filter($state['results'] ?? [], fn ($r) => ($r['status'] ?? '') === 'failed'));
+            $text[]  = str_replace('%count%', (string) ($state['launched'] ?? 0), $this->i18n('node update all launched count'));
+            $text[]  = str_replace('%count%', (string) $updated, $this->i18n('node update all updated count'));
+            $text[]  = str_replace('%count%', (string) $failed, $this->i18n('node update all failed count'));
+            $text[]  = str_replace('%count%', (string) count($state['skipped'] ?? []), $this->i18n('node update all skipped count'));
+        } else {
+            $text[] = str_replace(
+                ['%started%', '%failed%', '%skipped%'],
+                [
+                    (string) ($state['launched'] ?? 0),
+                    (string) count(array_filter($state['results'] ?? [], fn ($r) => ($r['status'] ?? '') === 'failed')),
+                    (string) count($state['skipped'] ?? []),
+                ],
+                $this->i18n('node update all counts')
+            );
+        }
+        foreach ($state['results'] ?? [] as $result) {
+            $status = ($result['status'] ?? '') === 'updated' ? 'node update all result ok' : 'node update all result failed';
+            $line   = ($result['status'] === 'updated' ? '✅ ' : '⚠️ ')
+                . ($result['label'] ?? $result['id']) . ': ' . $this->i18n($status)
+                . (!empty($result['version']) ? ' ' . $result['version'] : '');
+            if (!empty($result['backup'])) {
+                $line .= ' — ' . $result['backup'];
+            }
+            $text[] = $line;
+        }
+        if (!$running) {
+            foreach ($state['skipped'] ?? [] as $skip) {
+                $line = '⏭ ' . ($skip['label'] ?? $skip['id'] ?? '') . ': ' . $this->i18n($skip['reason'] ?? 'node update all status unknown');
+                if (!empty($skip['backup'])) {
+                    $line .= ' — ' . $skip['backup'];
+                }
+                $text[] = $line;
+            }
+        }
         return implode("\n", $text);
+    }
+
+// Обновить единственное сообщение пакета (editMessageText); если message_id
+// ещё нет или сообщение удалено/не редактируется — отправить новое и
+// сохранить его id в state.
+public function nodeUpdateBatchRender(array &$state, bool $final = false): void
+    {
+        $text = $this->nodeUpdateBatchText($state);
+        if (mb_strlen($text, 'UTF-8') > 4000) {
+            $text = mb_substr($text, 0, 3900, 'UTF-8') . "\n…";
+        }
+        $data = $final ? [[[
+            'text'          => $this->i18n('back'),
+            'callback_data' => '/menu nodes',
+        ]]] : false;
+        $chat = $state['chat'] ?? null;
+        $mid  = $state['messageId'] ?? null;
+        $ok   = false;
+        if (!empty($chat) && !empty($mid)) {
+            $r    = $this->update($chat, $mid, $text, $data);
+            $desc = (string) ($r['description'] ?? '');
+            $ok   = is_array($r) && (($r['ok'] ?? true) !== false || str_contains($desc, 'message is not modified'));
+        }
+        if (!$ok) {
+            $sent = $this->send($chat, $text, 0, $data);
+            $new  = $sent['result']['message_id'] ?? null;
+            if (!empty($new)) {
+                $state['messageId'] = $new;
+            }
+        }
+        $state['lastRender'] = time();
+        $this->nodeUpdateBatchWrite($state);
+    }
+
+public function nodeUpdateAllStatusText(array $state): string
+    {
+        return $this->nodeUpdateBatchText($state);
     }
 
 public function delNode($id)
@@ -1829,14 +1905,22 @@ public function bootId()
     }
 
 // Запомнить операцию над нодой, которую дальше ведёт trackNodeOperation():
-// в чат уходит строка с ⏳, и её id сохраняется в записи ноды.
-public function startNodeOperation($id, $field, $from, $text, $note = '', $chat = null)
+// в чат уходит строка с ⏳, и её id сохраняется в записи ноды. $silent —
+// операция для пакетного обновления: отдельное сообщение не шлём, статус
+// рисуется в общем редактируемом сообщении пакета.
+public function startNodeOperation($id, $field, $from, $text, $note = '', $chat = null, $silent = false)
     {
         $chat = $chat ?? ($this->input['chat'] ?? null);
-        $r   = $this->send($chat, $text);
-        $msg = $r['result']['message_id'] ?? null;
-        $this->updatePacConf(function ($c) use ($id, $field, $msg, $from, $note, $chat) {
-            if (!isset($c['nodes'][$id]) || empty($msg)) {
+        $msg  = null;
+        if (!$silent) {
+            $r   = $this->send($chat, $text);
+            $msg = $r['result']['message_id'] ?? null;
+            if (empty($msg)) {
+                return false;
+            }
+        }
+        $saved = $this->updatePacConf(function ($c) use ($id, $field, $msg, $from, $note, $chat) {
+            if (!isset($c['nodes'][$id])) {
                 return null;
             }
             $c['nodes'][$id][$field] = [
@@ -1849,7 +1933,7 @@ public function startNodeOperation($id, $field, $from, $text, $note = '', $chat 
             ];
             return $c;
         });
-        return !empty($msg);
+        return $silent ? $saved !== false : true;
     }
 
 // Нода не может написать в чат сама: при установке ей выдаётся случайный ключ,
@@ -1867,7 +1951,7 @@ public function trackNodeOperation($field, callable $done, $timeout, $waitKey, $
         $ops  = [];
         foreach ($conf['nodes'] ?? [] as $id => $node) {
             $u = $node[$field] ?? null;
-            if (empty($u) || empty($u['messageId']) || empty($node['ip'])) {
+            if (empty($u) || empty($node['ip'])) {
                 continue;
             }
             $label   = $node['label'] ?? $id;
@@ -1876,15 +1960,22 @@ public function trackNodeOperation($field, callable $done, $timeout, $waitKey, $
             // note — например, «бэкап: ok/failed»; переживает все правки статуса
             $note    = trim((string) ($u['note'] ?? ''));
             $tail    = $note !== '' ? "\n" . $note : '';
+            $hasMsg  = !empty($u['messageId']) && !empty($u['chat']);
             if ($ok !== null) {
-                $this->update($u['chat'], $u['messageId'], "$label: ✅ $ok" . $tail);
+                if ($hasMsg) {
+                    $this->update($u['chat'], $u['messageId'], "$label: ✅ $ok" . $tail);
+                }
                 $ops[$id] = null;
             } elseif ($elapsed > $timeout) {
-                $this->update($u['chat'], $u['messageId'], "$label: ⚠️ " . $this->i18n($timeoutKey) . $tail);
+                if ($hasMsg) {
+                    $this->update($u['chat'], $u['messageId'], "$label: ⚠️ " . $this->i18n($timeoutKey) . $tail);
+                }
                 $ops[$id] = null;
             } elseif (time() - ($u['lastPing'] ?? 0) >= 30) {
-                $min = (int) floor($elapsed / 60);
-                $this->update($u['chat'], $u['messageId'], "$label: ⏳ " . $this->i18n($waitKey) . " {$min} " . $this->i18n('min') . $tail);
+                if ($hasMsg) {
+                    $min = (int) floor($elapsed / 60);
+                    $this->update($u['chat'], $u['messageId'], "$label: ⏳ " . $this->i18n($waitKey) . " {$min} " . $this->i18n('min') . $tail);
+                }
                 $ops[$id] = time();
             }
         }
