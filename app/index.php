@@ -154,6 +154,18 @@ switch (true) {
                                                   background: #fff; font-size: 14px; }
                                 #modebar button.active { background: #2a6df4; color: #fff; border-color: #2a6df4; }
                                 #jsoneditor { flex: 1 1 auto; min-height: 0; }
+                                /* На тач-экране ручка drag видна всегда и крупнее:
+                                   JSONEditor сам её прячет до hover/selected, а hover на
+                                   телефоне нет. touch-action:none — чтобы жест по ручке
+                                   не скроллил страницу, а шёл в перетаскивание. */
+                                @media (pointer: coarse), (hover: none) {
+                                    div.jsoneditor-tree button.jsoneditor-dragarea {
+                                        visibility: visible !important;
+                                        min-width: 32px;
+                                        min-height: 32px;
+                                        touch-action: none;
+                                    }
+                                }
                             </style>
 
                             <script>
@@ -179,6 +191,79 @@ switch (true) {
                                     const options = { mode: mode, onChange: updateSaveButton }
                                     editor = new JSONEditor(container, options)
                                     editor.set({$t})
+
+                                    // Touch-drag в tree-режиме: JSONEditor слушает
+                                    // mousedown/mousemove/mouseup, а на телефоне
+                                    // touch-событий у него нет. Переводим касание
+                                    // ручки .jsoneditor-dragarea в синтетические
+                                    // mouse-события — библиотека сама двигает узел.
+                                    (function () {
+                                        let drag = null;
+                                        function touchOf(list, id) {
+                                            for (let i = 0; i < list.length; i++) {
+                                                if (list[i].identifier === id) return list[i];
+                                            }
+                                            return list[0] || null;
+                                        }
+                                        function mouseEvt(type, x, y) {
+                                            const ev = new MouseEvent(type, {
+                                                bubbles: true,
+                                                cancelable: true,
+                                                view: window,
+                                                clientX: x,
+                                                clientY: y,
+                                                button: 0,
+                                                buttons: type === 'mouseup' ? 0 : 1
+                                            });
+                                            try {
+                                                Object.defineProperty(ev, 'pageX', { get: function () { return x + window.scrollX; } });
+                                                Object.defineProperty(ev, 'pageY', { get: function () { return y + window.scrollY; } });
+                                            } catch (err) {}
+                                            return ev;
+                                        }
+                                        container.addEventListener('touchstart', function (e) {
+                                            if (drag || e.touches.length !== 1) return;
+                                            const t = e.touches[0];
+                                            const target = e.target;
+                                            const handle = target && target.closest ? target.closest('.jsoneditor-dragarea') : null;
+                                            if (!handle) return;
+                                            e.preventDefault();
+                                            drag = {
+                                                id: t.identifier,
+                                                handle: handle,
+                                                userSelect: document.body.style.userSelect,
+                                                webkitUserSelect: document.body.style.webkitUserSelect
+                                            };
+                                            document.body.style.userSelect = 'none';
+                                            document.body.style.webkitUserSelect = 'none';
+                                            handle.dispatchEvent(mouseEvt('mousedown', t.clientX, t.clientY));
+                                        }, { passive: false });
+                                        container.addEventListener('touchmove', function (e) {
+                                            if (!drag) return;
+                                            const t = touchOf(e.touches, drag.id);
+                                            if (!t) return;
+                                            e.preventDefault();
+                                            window.dispatchEvent(mouseEvt('mousemove', t.clientX, t.clientY));
+                                        }, { passive: false });
+                                        function dragEnd(e) {
+                                            if (!drag) return;
+                                            const old = drag;
+                                            const t = touchOf(e.changedTouches, drag.id);
+                                            if (!t) {
+                                                drag = null;
+                                                document.body.style.userSelect = old.userSelect;
+                                                document.body.style.webkitUserSelect = old.webkitUserSelect;
+                                                return;
+                                            }
+                                            e.preventDefault();
+                                            drag = null;
+                                            document.body.style.userSelect = old.userSelect;
+                                            document.body.style.webkitUserSelect = old.webkitUserSelect;
+                                            window.dispatchEvent(mouseEvt('mouseup', t.clientX, t.clientY));
+                                        }
+                                        container.addEventListener('touchend', dragEnd, { passive: false });
+                                        container.addEventListener('touchcancel', dragEnd, { passive: false });
+                                    })();
                                     function setMode(m) {
                                         if (editor.getMode() === m) {
                                             $('#mode-tree').toggleClass('active', m === 'tree');
