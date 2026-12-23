@@ -190,14 +190,17 @@ switch (true) {
                                     }
                                     const options = { mode: mode, onChange: updateSaveButton }
                                     editor = new JSONEditor(container, options)
-                                    editor.set({$t})
+                                    editor.set({$t});
 
                                     // Touch-drag в tree-режиме: JSONEditor слушает
                                     // mousedown/mousemove/mouseup, а на телефоне
                                     // touch-событий у него нет. Переводим касание
                                     // ручки .jsoneditor-dragarea в синтетические
                                     // mouse-события — библиотека сама двигает узел.
-                                    (function () {
+                                    // Точка с запятой выше обязательна: без неё JS
+                                    // читает следующую скобку как вызов результата
+                                    // editor.set() и падает до привязки кнопок.
+                                    ;(function () {
                                         let drag = null;
                                         function touchOf(list, id) {
                                             for (let i = 0; i < list.length; i++) {
